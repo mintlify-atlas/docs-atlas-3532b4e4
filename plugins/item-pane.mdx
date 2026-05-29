@@ -1,7 +1,7 @@
 ---
-title: "Adding Custom Sections to the Zotero Item Pane"
+title: "Add Custom Sections to the Zotero Item Details Panel"
 sidebarTitle: "Item Pane"
-description: "Use Zotero.ItemPaneManager.registerSection() to add collapsible sections to the item details panel, with lifecycle hooks, buttons, and section state utilities."
+description: "Use Zotero.ItemPaneManager.registerSection() to add collapsible sections to the item pane, with lifecycle hooks, header buttons, and state utilities."
 ---
 
 The item pane is the right-hand panel in the Zotero main window that shows details about the currently selected item — fields like title and author, attachments, notes, tags, and related items. Plugins can add their own collapsible sections to this panel using `Zotero.ItemPaneManager.registerSection()`. Each section gets a header with an icon and label, an optional sidenav button, optional action buttons in the header, and full control over its rendered body through a set of lifecycle hooks.

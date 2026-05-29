@@ -255,7 +255,7 @@ let observerID = Zotero.Notifier.registerObserver(
 Zotero.Notifier.unregisterObserver(observerID);
 ```
 
-Common event types are `add`, `modify`, `delete`, `move`, and `refresh`. Common object types are `item`, `collection`, `search`, `library`, `tag`, `file`, and `sync`.
+Common event types are `add`, `modify`, `delete`, `move`, and `refresh`. Common object types are `item`, `collection`, `search`, `tag`, `file`, and `sync`.
 
 <Tip>
   Plugins should always unregister their Notifier observers during shutdown (e.g. in the plugin's `shutdown()` lifecycle hook) to prevent memory leaks and stale callbacks.

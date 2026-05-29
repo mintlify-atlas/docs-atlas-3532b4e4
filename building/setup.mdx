@@ -1,5 +1,5 @@
 ---
-title: "Setting Up the Zotero Development Environment"
+title: "Setting Up the Zotero Development Environment Guide"
 sidebarTitle: "Setup"
 description: "Clone the Zotero repository with all submodules, install Node.js dependencies, and start the build watcher for active development."
 ---
@@ -25,7 +25,7 @@ Before cloning the repository, make sure the following are available on your mac
   </Accordion>
 
   <Accordion title="A built Zotero application for running tests">
-    Tests execute inside a real Zotero application instance. The `test/runtests.sh` script expects the Zotero binary to be present at `app/staging/Zotero.app/Contents/MacOS/zotero` (macOS) or `app/staging/Zotero_linux-x86_64/zotero` (Linux). You can override the path with the `-x` flag. See the [Testing](/building/testing) page for details.
+    Tests execute inside a real Zotero application instance. The `test/runtests.sh` script expects the Zotero binary to be present at `app/staging/Zotero.app/Contents/MacOS/zotero` (macOS) or `app/staging/Zotero_linux-x86_64/zotero` / `app/staging/Zotero_linux-arm64/zotero` (Linux, detected from `uname -m`). You can override the path with the `-x` flag. See the [Testing](/building/testing) page for details.
   </Accordion>
 </AccordionGroup>
 
@@ -129,5 +129,9 @@ npm run js
 
 ```bash Clean build output
 npm run clean
+```
+
+```bash Clean, rebuild, and watch
+npm run clean-start
 ```
 </CodeGroup>

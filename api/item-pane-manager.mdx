@@ -83,14 +83,11 @@ Registers a new collapsible section in the item pane. The section appears in the
     <ParamField path="onAsyncRender" type="function(SectionHookArgs): void | Promise<void>">
       Asynchronous render hook called after `onRender`. Ideal for time-consuming work: compute the section height synchronously in `onRender`, then fill in actual content here.
     </ParamField>
-    <ParamField path="onToggle" type="function(SectionHookArgs & { collapsed: boolean }): void">
-      Called when the section is collapsed or expanded. `props.collapsed` is `true` when the section is collapsing.
-    </ParamField>
-    <ParamField path="onSecondaryMenuItems" type="function(SectionHookArgs): object[]">
-      Return an array of menu-item descriptors to populate the section's secondary (⋯) context menu.
+    <ParamField path="onToggle" type="function(SectionEventHookArgs): void">
+      Called when the section is collapsed or expanded.
     </ParamField>
     <ParamField path="sectionButtons" type="SectionButton[]">
-      Action buttons shown in the section header. Also accepted as `buttons`.
+      Action buttons shown in the section header.
 
       <Expandable title="SectionButton properties">
         <ParamField path="type" type="string" required>

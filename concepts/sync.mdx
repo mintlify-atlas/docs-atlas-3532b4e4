@@ -1,7 +1,7 @@
 ---
 title: "Zotero Sync System: Architecture and API Reference"
 sidebarTitle: "Sync"
-description: "Understand how Zotero's sync pipeline flows from syncRunner through syncEngine to the API, file storage options, reset modes, and how plugins should handle sync events."
+description: "How Zotero's sync pipeline flows from syncRunner to the API, covering file storage backends, reset modes, and observing sync events in plugins."
 ---
 
 Zotero's sync system keeps bibliographic data and attached files consistent across devices and the zotero.org cloud. It is a multi-layered pipeline built entirely from async JavaScript: a top-level runner coordinates access, an engine handles per-library object diffing, an API client communicates with the Zotero server, and local state management tracks what has already been synced. Understanding this pipeline is essential when building plugins that either trigger syncs programmatically or need to react correctly to data arriving from the server.

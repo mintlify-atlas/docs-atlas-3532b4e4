@@ -1,7 +1,7 @@
 ---
-title: "Zotero Plugin System: Overview and Architecture"
+title: "Zotero Plugin System: Overview, Architecture and APIs"
 sidebarTitle: "Overview"
-description: "Learn how Zotero plugins work — Firefox XPI extensions with a bootstrap lifecycle, plus APIs for item pane sections, item tree columns, menus, and localization."
+description: "Learn how Zotero plugins work: XPI extensions with a bootstrap lifecycle and APIs for item pane sections, item tree columns, menus, and localization."
 ---
 
 Zotero plugins are standard Firefox browser extensions packaged as XPI files and managed by the Mozilla Add-on Manager. Because Zotero runs on the same platform as Firefox, plugin authors get access to the full Mozilla API surface — `ChromeUtils`, `Services`, `IOUtils`, and more — in addition to the `Zotero` global namespace. A single `bootstrap.js` file at the root of the XPI handles the plugin lifecycle, and a set of purpose-built manager APIs let plugins extend specific parts of the UI without touching internal Zotero code.

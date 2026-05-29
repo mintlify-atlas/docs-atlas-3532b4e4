@@ -1,7 +1,7 @@
 ---
-title: "Localizing Zotero Plugins with Fluent .ftl Files"
+title: "Localize Zotero Plugins Using Fluent .ftl Translation Files"
 sidebarTitle: "Localization"
-description: "Learn how to ship Fluent .ftl locale files with your Zotero plugin, reference strings via data-l10n-id, and use document.l10n for dynamic string updates in JS."
+description: "Ship Fluent .ftl locale files with your Zotero plugin, reference strings via data-l10n-id, and use document.l10n for dynamic updates in JavaScript."
 ---
 
 Zotero uses Mozilla's [Fluent](https://projectfluent.org/) localization system for all user-visible strings. Fluent uses `.ftl` (Fluent Translation List) text files, which support natural-language features like pluralization and gender without complex format strings. Plugins participate in the same system by shipping their own `.ftl` files — Zotero merges them into a unified source automatically, so your strings work with standard `data-l10n-id` attributes and the `Localization` API.

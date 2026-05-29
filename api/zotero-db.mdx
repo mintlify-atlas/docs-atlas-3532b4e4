@@ -17,25 +17,25 @@ description: "Query and transact against Zotero's SQLite database with async hel
 Executes an arbitrary SQL statement and returns all matching rows as an array of objects whose keys correspond to column names.
 
 ```
-Zotero.DB.queryAsync(sql, params?, options?) → Promise<Object[]|boolean>
+Zotero.DB.queryAsync(sql, params?, options?) → Promise<Object[]|undefined>
 ```
 
-For `SELECT` statements the promise resolves with an array of row objects. For `INSERT`, `UPDATE`, `DELETE`, and DDL statements it resolves with `true` (or the last-inserted row ID for an `INSERT`). An empty result set resolves with an empty array `[]`, not `false`.
+For `SELECT` statements the promise resolves with an array of row objects. For `INSERT`, `UPDATE`, `DELETE`, and DDL statements it resolves with `undefined`. An empty result set resolves with an empty array `[]`.
 
 <ParamField path="sql" type="string" required>
-  The SQL statement to execute. Use `?` positional placeholders or `:name` named placeholders.
+  The SQL statement to execute. Use `?` positional placeholders for parameter binding.
 </ParamField>
 
-<ParamField path="params" type="Array | Object | scalar">
-  Bound parameters. Pass an array for positional (`?`) placeholders, a plain object for named (`:name`) placeholders, or a single scalar that will be automatically wrapped in an array. `null` values are safely substituted with hard-coded SQL `NULL`. Boolean values are **not** accepted — use `1`/`0` instead.
+<ParamField path="params" type="Array | scalar">
+  Bound parameters. Pass an array for positional (`?`) placeholders, or a single scalar that is automatically wrapped in an array. `null` values are safely substituted with hard-coded SQL `NULL`. Boolean values are **not** accepted — use `1`/`0` instead. To force a value to a specific SQLite type, use `{ int: value }` or `{ string: value }` within the array.
 </ParamField>
 
 <ParamField path="options" type="Object">
   Optional execution hints passed through to the underlying connection.
 </ParamField>
 
-<ResponseField name="Promise<Object[] | boolean>" type="Promise">
-  Resolves with an array of plain objects (one per row) for `SELECT`, or with `true`/row-id for write statements.
+<ResponseField name="Promise<Object[] | undefined>" type="Promise">
+  Resolves with an array of plain objects (one per row) for `SELECT`, or with `undefined` for write statements.
 </ResponseField>
 
 ```javascript
@@ -123,7 +123,7 @@ Zotero.DB.columnQueryAsync(sql, params?) → Promise<any[]>
   A `SELECT` statement. Only the first column of the result set is returned.
 </ParamField>
 
-<ParamField path="params" type="Array | Object | scalar">
+<ParamField path="params" type="Array | scalar">
   Bound parameters, identical to `queryAsync()`.
 </ParamField>
 
@@ -154,7 +154,7 @@ Zotero.DB.valueQueryAsync(sql, params?) → Promise<any|false>
   A `SELECT` statement expected to produce at most one row.
 </ParamField>
 
-<ParamField path="params" type="Array | Object | scalar">
+<ParamField path="params" type="Array | scalar">
   Bound parameters, identical to `queryAsync()`.
 </ParamField>
 
@@ -193,7 +193,7 @@ Zotero.DB.rowQueryAsync(sql, params?) → Promise<Object|false>
   A `SELECT` statement expected to return a single row.
 </ParamField>
 
-<ParamField path="params" type="Array | Object | scalar">
+<ParamField path="params" type="Array | scalar">
   Bound parameters, identical to `queryAsync()`.
 </ParamField>
 
@@ -264,42 +264,6 @@ if (!(await Zotero.DB.indexExists("items_synced"))) {
 
 ---
 
-## `getNextID()`
-
-Returns the next available integer ID for a given table and column by finding `MAX(column) + 1`. Useful when you need to pre-allocate a row ID before insertion.
-
-```
-Zotero.DB.getNextID(table, column) → Promise<number>
-```
-
-<ParamField path="table" type="string" required>
-  The table to inspect.
-</ParamField>
-
-<ParamField path="column" type="string" required>
-  The integer primary-key column to scan.
-</ParamField>
-
-<ResponseField name="Promise<number>" type="Promise">
-  Resolves with `MAX(column) + 1`, or `1` if the table is empty.
-</ResponseField>
-
-```javascript
-const nextTagID = await Zotero.DB.getNextID("tags", "tagID");
-await Zotero.DB.executeTransaction(async function () {
-  await Zotero.DB.queryAsync(
-    "INSERT INTO tags (tagID, name, type) VALUES (?, ?, 0)",
-    [nextTagID, "peer-reviewed"]
-  );
-});
-```
-
-<Warning>
-  `getNextID()` is **not** race-safe on its own. In concurrent scenarios, wrap both the `getNextID()` call and the subsequent `INSERT` inside `executeTransaction()` so the exclusive lock prevents another writer from claiming the same ID.
-</Warning>
-
----
-
 ## Transaction timestamps
 
 Within an open transaction, three convenience getters expose the transaction's reference time. They throw `"Transaction not in progress"` if accessed outside a transaction.
@@ -324,11 +288,12 @@ await Zotero.DB.executeTransaction(async function () {
 
 ## Parameter binding reference
 
+All parameter binding uses `?` positional placeholders. Zotero's parameter parser does not support named (`:name`) SQL parameters through the standard `queryAsync` path.
+
 | Scenario | Correct syntax |
 |---|---|
 | Single positional value | `queryAsync(sql, singleValue)` |
 | Multiple positional values | `queryAsync(sql, [v1, v2, v3])` |
-| Named parameters | `queryAsync("… WHERE x = :x", { x: 5 })` |
 | Force integer type | `queryAsync(sql, [{ int: someVar }])` |
 | Force string type | `queryAsync(sql, [{ string: someVar }])` |
 | SQL `NULL` | Pass `null` — automatically becomes SQL `NULL` |

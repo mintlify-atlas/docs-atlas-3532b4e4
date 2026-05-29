@@ -8,7 +8,7 @@ Zotero is a Firefox-based desktop application that runs as a privileged XUL/XHTM
 
 ## Repository layout
 
-```
+```text
 zotero/
 ├── chrome/
 │   ├── content/
@@ -115,7 +115,7 @@ The data model (`chrome/content/zotero/xpcom/data/`) provides an ORM-like abstra
 
 ### Class hierarchy
 
-```
+```text
 Zotero.DataObject        (dataObject.js)  — base class
 ├── Zotero.Item          (item.js)        — journal articles, books, web pages, …
 ├── Zotero.Collection    (collection.js)  — folder-like groupings
@@ -224,7 +224,7 @@ The sync system synchronizes libraries with the Zotero cloud API (`api.zotero.or
 
 ### Data sync pipeline
 
-```
+```text
 Zotero.Sync.Runner  (syncRunner.js)
 │  Orchestrates the full sync cycle — checks credentials, locks the UI,
 │  dispatches per-library engines, reports errors.
@@ -244,7 +244,7 @@ Zotero.Sync.Runner  (syncRunner.js)
 
 ### File sync pipeline
 
-```
+```text
 Zotero.Sync.Storage  (storage.js)
 ├── ZFS backend   (storage/zfs.js)    — Zotero-hosted file storage
 └── WebDAV backend (storage/webdav.js) — self-hosted WebDAV
@@ -290,10 +290,10 @@ Each plugin provides a `bootstrap.js` with up to four exported functions:
 
 | Function | When called | Arguments |
 |----------|-------------|-----------|
-| `startup(params, reason)` | Plugin activated / app starts | `{ id, version, rootURI, resourceURI, reason }` |
-| `shutdown(params, reason)` | Plugin disabled / app shuts down | `{ id, reason }` |
-| `onMainWindowLoad(params)` | Main library window opens | `{ window }` |
-| `onMainWindowUnload(params)` | Main library window closes | `{ window }` |
+| `startup(params, reason)` | Plugin activated / app starts | params: `{ id, version, rootURI }`; reason: numeric code |
+| `shutdown(params, reason)` | Plugin disabled / app shuts down | params: `{ id, version, rootURI }`; reason: numeric code |
+| `onMainWindowLoad(params)` | Main library window opens | params: `{ window }` |
+| `onMainWindowUnload(params)` | Main library window closes | params: `{ window }` |
 
 Reason codes include `APP_STARTUP` (1), `APP_SHUTDOWN` (2), `ADDON_ENABLE` (3), `ADDON_DISABLE` (4), `ADDON_INSTALL` (5), `ADDON_UNINSTALL` (6), `ADDON_UPGRADE` (7), and `ADDON_DOWNGRADE` (8).
 
@@ -364,7 +364,7 @@ All styles are authored in SCSS in `scss/` and compiled to CSS by Dart Sass duri
 
 All user-visible strings are localized via Mozilla's **Fluent** system. `.ftl` files live in `chrome/locale/<lang>/zotero/`. The canonical source locale is `en-US`.
 
-```
+```text
 chrome/locale/en-US/zotero/
 ├── zotero.ftl         # Main application strings
 ├── preferences.ftl    # Preferences window strings

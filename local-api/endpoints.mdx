@@ -1,5 +1,5 @@
 ---
-title: "Local API Endpoint Reference for Zotero v3"
+title: "Zotero Local API: Complete Endpoint Reference (v3)"
 sidebarTitle: "Endpoints"
 description: "Complete reference for every GET endpoint exposed by Zotero's local REST API, with parameters, response formats, and curl examples."
 ---
@@ -16,7 +16,7 @@ A no-op health-check endpoint. The only endpoint that accepts any API version va
 curl -si http://localhost:23119/api/
 ```
 
-```
+```http
 HTTP/1.1 200 OK
 Zotero-API-Version: 3
 Zotero-Schema-Version: 22
@@ -183,13 +183,11 @@ curl -s -H "Zotero-API-Version: 3" \
 {
   "content": "Lorem ipsum...",
   "indexedPages": 12,
-  "totalPages": 14,
-  "indexedChars": null,
-  "totalChars": null
+  "totalPages": 14
 }
 ```
 
-Returns `404` if the item is not an indexed file attachment.
+Returns `404` if the item is not an indexed file attachment or if no cached full-text content exists for the item. The `indexedPages`/`totalPages` and `indexedChars`/`totalChars` pairs are mutually exclusive and depend on the attachment type — page-indexed items (e.g. PDFs) include the pages pair, character-indexed items include the chars pair; absent fields are omitted rather than set to `null`.
 
 ---
 

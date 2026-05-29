@@ -455,18 +455,18 @@ whether the attachment URL matches the item URL and by MIME type preference.
 
 ## Display Methods
 
-### `getDisplayTitle(includeAuthorAndDate?)`
+### `getDisplayTitle()`
 
-Returns the computed display title for use in the items list. For items without
-a `title` field value (letters, interviews), this may be constructed from
-creator names.
-
-<ParamField path="includeAuthorAndDate" type="boolean" optional>
-  Currently unused in the base implementation; reserved for subclass use.
-</ParamField>
+Returns the cached display title for use in the items list. The display title
+is computed and stored by the internal `updateDisplayTitle()` method, which is
+called automatically when item data is loaded. For letters and interviews that
+have no explicit `title` field value, the display title is derived from creator
+names (e.g. `"[Letter to Thoreau]"`). For all other item types it mirrors
+`getField('title', false, true)`.
 
 <ResponseField name="returns" type="string">
-  Human-readable display title string.
+  Human-readable display title string. Returns an empty string if the item
+  data has not been loaded yet.
 </ResponseField>
 
 ---

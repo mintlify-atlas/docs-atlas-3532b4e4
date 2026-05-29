@@ -1,7 +1,7 @@
 ---
-title: "Zotero Local API: REST Access on localhost:23119"
+title: "Zotero Local API: Access Your Library on localhost"
 sidebarTitle: "Overview"
-description: "A local REST API mirroring the Zotero web API v3 — no authentication, no rate limits, and no network round-trips required."
+description: "A local REST API mirroring the Zotero web API v3 — no authentication, no rate limits, no network round-trips. Read your library from any local app."
 ---
 
 The Zotero Local API is a fully local HTTP server that implements a significant subset of the [Zotero web API (v3)](https://www.zotero.org/support/dev/web_api/v3/basics) directly inside the running Zotero desktop application. Instead of sending requests over the internet to `api.zotero.org`, your code sends requests to `http://localhost:23119/api/`, and Zotero answers from its in-memory database — making it dramatically faster and removing any dependency on network connectivity, authentication tokens, or rate limits.
@@ -59,7 +59,7 @@ curl -si http://localhost:23119/api/ | grep Zotero-API-Version
 
 All data endpoints live under `/api/` and follow the same URL structure as `api.zotero.org`:
 
-```
+```text
 http://localhost:23119/api/users/{userID}/items
 http://localhost:23119/api/users/{userID}/collections
 http://localhost:23119/api/groups/{groupID}/items

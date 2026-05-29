@@ -110,7 +110,7 @@ Returns the direct subcollections of this collection.
   comparison.
 </ResponseField>
 
-### `getDescendents(nested?, type?, includeTrashed?, level?)`
+### `getDescendents(nested?, type?, includeTrashed?)`
 
 Retrieves all descendant collections and/or items in a flat or nested structure.
 
@@ -127,8 +127,10 @@ Retrieves all descendant collections and/or items in a flat or nested structure.
 </ParamField>
 
 <ResponseField name="returns" type="Object[]">
-  Array of descriptor objects with `id`, `type` (`'collection'` or `'item'`),
-  and `level` (depth from this collection).
+  Flat array of descriptor objects. Collection entries have `id`, `name`, `key`,
+  `type: 'collection'`, `level` (depth from this collection), and `parent`
+  (parent collection ID). Item entries have `id`, `key`, `type: 'item'`, and
+  `parent` (owning collection ID); items do not carry a `level` field.
 </ResponseField>
 
 ---

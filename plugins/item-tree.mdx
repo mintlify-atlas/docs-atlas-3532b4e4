@@ -1,7 +1,7 @@
 ---
-title: "Adding Custom Columns to the Zotero Item Tree"
+title: "Add Custom Sortable Columns to the Zotero Items Tree"
 sidebarTitle: "Item Tree"
-description: "Use Zotero.ItemTreeManager.registerColumn() to add sortable columns to the items list, with a custom data provider or renderCell function for full HTML control."
+description: "Use Zotero.ItemTreeManager.registerColumn() to add sortable columns to the items list, with a custom data provider or renderCell for full HTML control."
 ---
 
 The item tree is the central items list in the Zotero main window, showing columns such as Title, Author, Year, and Journal. Plugins can register additional columns using `Zotero.ItemTreeManager.registerColumn()`. Each column has a `dataKey`, a header label, and either a `dataProvider` function that returns display text or a `renderCell` function for full HTML control over each cell.

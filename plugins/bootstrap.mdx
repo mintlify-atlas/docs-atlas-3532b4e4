@@ -1,7 +1,7 @@
 ---
-title: "Writing a Zotero Plugin Bootstrap File"
+title: "Zotero Plugin bootstrap.js: Lifecycle Reference Guide"
 sidebarTitle: "Bootstrap"
-description: "A complete reference for bootstrap.js — the required entry point for every Zotero plugin — covering lifecycle functions, the data object, REASONS constants, and default prefs."
+description: "Complete reference for bootstrap.js, the required entry point for every Zotero plugin, covering lifecycle functions, the data object, and REASONS values."
 ---
 
 Every Zotero plugin must contain a file named `bootstrap.js` at the root of its XPI archive. Zotero loads this file into a sandboxed JavaScript scope and calls specific functions on it in response to install, enable, disable, uninstall, and window-open events. This page documents every exported function, the arguments they receive, and how to structure a working plugin.
@@ -29,7 +29,7 @@ Called when the plugin is activated. This is the primary setup hook — register
 
 ```javascript
 function startup(data, reason) {
-  // data contains id, version, rootURI, resourceURI
+  // data contains id, version, rootURI
   // reason is one of the REASONS constants
   Zotero.ItemTreeManager.registerColumn({
     dataKey: 'myColumn',
@@ -52,14 +52,6 @@ function startup(data, reason) {
 
 <ParamField path="data.rootURI" type="string" required>
   The absolute URI to the plugin root, ending with a `/`. Use this to construct URIs to bundled resources, e.g. `data.rootURI + 'content/overlay.xhtml'`.
-</ParamField>
-
-<ParamField path="data.resourceURI" type="nsIURI" required>
-  The `nsIURI` form of the root. `rootURI` is the `.spec` string of this object. Most plugins only need `rootURI`.
-</ParamField>
-
-<ParamField path="data.reason" type="number" required>
-  The reason the method is being called — same value as the `reason` parameter. Included in `data` for convenience.
 </ParamField>
 
 ---
@@ -108,7 +100,7 @@ function onMainWindowUnload({ window }) {
 
 ## REASONS constants
 
-The `reason` argument (and `data.reason`) is one of these numeric constants, which are injected into the bootstrap scope as bare names:
+The `reason` argument is one of these numeric constants, which are injected into the bootstrap scope as bare names:
 
 <Accordion title="All REASONS values">
 

@@ -1,5 +1,5 @@
 ---
-title: "Zotero Build System: js-build and npm Scripts"
+title: "Zotero Build System: js-build Pipeline and npm Scripts"
 sidebarTitle: "Build System"
 description: "How Zotero's custom Node.js pipeline transpiles JS/JSX with Babel, compiles SCSS, bundles npm packages, and wires everything into build/."
 ---
@@ -138,6 +138,18 @@ npm run js
 
 ```bash clean — remove build output
 npm run clean
+```
+
+```bash clean-start — wipe, build, then watch
+npm run clean-start
+```
+
+```bash ftl-to-json — convert FTL localization files to JSON
+npm run ftl-to-json
+```
+
+```bash localize-ftl — update FTL files with new localization strings
+npm run localize-ftl
 ```
 </CodeGroup>
 

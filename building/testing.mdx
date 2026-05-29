@@ -111,10 +111,34 @@ test/runtests.sh -g "should save item"
   </Accordion>
 
   <Accordion title="-d — Debug logging level (1–5)">
-    Enables Zotero's internal debug logging. Accepts a level from 1 (least verbose) to 5 (most verbose). The default level when `-d` is not passed is 3.
+    Enables Zotero's internal debug logging. Accepts a level from 1 (least verbose) to 5 (most verbose). When `-d` is supplied without specifying a level, the internal default is 5.
 
     ```bash
     test/runtests.sh -d 5 item
+    ```
+  </Accordion>
+
+  <Accordion title="-r — Retry failed tests N times">
+    Retries each failing test up to the given number of times before marking it as a failure. The default is 0 (no retries). Useful in CI to work around flaky tests without masking real failures locally.
+
+    ```bash
+    test/runtests.sh -r 2 item
+    ```
+  </Accordion>
+
+  <Accordion title="-x — Custom Zotero executable path">
+    Overrides the default path to the Zotero binary. The default is resolved automatically from `app/staging/` based on the current OS and architecture.
+
+    ```bash
+    test/runtests.sh -x /path/to/zotero item
+    ```
+  </Accordion>
+
+  <Accordion title="-t — Generate test data and quit">
+    Runs the test-data generation routine and then exits without running tests. Use this when regenerating fixture data used by tests.
+
+    ```bash
+    test/runtests.sh -t
     ```
   </Accordion>
 </AccordionGroup>

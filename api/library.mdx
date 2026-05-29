@@ -132,11 +132,11 @@ Async. Refreshes the `hasCollections` cache by querying the database.
 ### `hasSearches()`
 
 Returns whether the library contains at least one saved search, using a cached
-value.
+value loaded at startup.
 
 <ResponseField name="returns" type="boolean">
-  `true` if the library has one or more saved searches. Throws if the cache is
-  uninitialised.
+  `true` if the library has one or more saved searches. Throws
+  `"Saved search data has not been loaded"` if the cache is uninitialised.
 </ResponseField>
 
 ### `updateSearches()`

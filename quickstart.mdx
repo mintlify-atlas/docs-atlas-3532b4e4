@@ -101,7 +101,7 @@ Zotero plugins are packaged as `.xpi` files — zip archives containing at minim
 
 **Directory layout for a minimal plugin:**
 
-```
+```text
 my-zotero-plugin/
 ├── manifest.json
 └── bootstrap.js
@@ -133,10 +133,11 @@ my-zotero-plugin/
 
 var menuItemID = "my-plugin-hello-menuitem";
 
-function startup({ id, version, rootURI, resourceURI, reason }) {
+function startup({ id, version, rootURI }, reason) {
   // Called once when the plugin is activated.
   // `id` matches the gecko.id in manifest.json.
-  // `rootURI` is the base URI for loading plugin resources.
+  // `rootURI` is the base URI string for loading plugin resources.
+  // `reason` is a numeric code (e.g. REASONS.APP_STARTUP = 1, REASONS.ADDON_INSTALL = 5).
   Zotero.debug(`[my-plugin] startup — version ${version}`);
 }
 
@@ -152,7 +153,7 @@ function onMainWindowUnload({ window }) {
   removeMenuItem(window);
 }
 
-function shutdown({ id, reason }) {
+function shutdown({ id, version, rootURI }, reason) {
   // Called when the plugin is disabled or Zotero is shutting down.
   Zotero.debug(`[my-plugin] shutdown`);
 }
@@ -162,15 +163,19 @@ function shutdown({ id, reason }) {
 // ---------------------------------------------------------------------------
 
 function addMenuItem(window) {
-  // Zotero.MenuManager lets plugins register items in any supported target.
-  Zotero.MenuManager.register("main/menubar/tools", {
+  // Zotero.MenuManager.registerMenu() registers items in any supported target.
+  // The options object must include menuID, pluginID, target, and menus[].
+  Zotero.MenuManager.registerMenu({
     menuID: menuItemID,
     pluginID: "my-plugin@example.com",
+    target: "main/menubar/tools",
     menus: [
       {
         menuType: "menuitem",
-        l10nID: undefined,          // use commandText for plain strings
-        commandText: "Hello from My Plugin",
+        // l10nID references a Fluent string defined in your plugin's .ftl file.
+        // For example, add  my-plugin-hello = Hello from My Plugin
+        // to your plugin's locale file and reference it here.
+        l10nID: "my-plugin-hello",
         onCommand: () => {
           // Services.wm gives you the current window when needed.
           let win = Services.wm.getMostRecentWindow("navigator:browser");
@@ -182,7 +187,7 @@ function addMenuItem(window) {
 }
 
 function removeMenuItem(window) {
-  Zotero.MenuManager.unregister(menuItemID);
+  Zotero.MenuManager.unregisterMenu(menuItemID);
 }
 ```
 
