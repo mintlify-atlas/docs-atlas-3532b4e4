@@ -1,0 +1,112 @@
+---
+title: "Zotero Plugin System: Overview and Architecture"
+sidebarTitle: "Overview"
+description: "Learn how Zotero plugins work — Firefox XPI extensions with a bootstrap lifecycle, plus APIs for item pane sections, item tree columns, menus, and localization."
+---
+
+Zotero plugins are standard Firefox browser extensions packaged as XPI files and managed by the Mozilla Add-on Manager. Because Zotero runs on the same platform as Firefox, plugin authors get access to the full Mozilla API surface — `ChromeUtils`, `Services`, `IOUtils`, and more — in addition to the `Zotero` global namespace. A single `bootstrap.js` file at the root of the XPI handles the plugin lifecycle, and a set of purpose-built manager APIs let plugins extend specific parts of the UI without touching internal Zotero code.
+
+## What plugins can do
+
+Zotero exposes four primary extension points through its plugin API layer, all accessible from a plugin's `bootstrap.js` and any modules it loads:
+
+<CardGroup cols={2}>
+  <Card title="Item Pane Sections" icon="sidebar" href="/plugins/item-pane">
+    Register collapsible sections in the right-hand item details panel with custom content, buttons, and lifecycle hooks.
+  </Card>
+  <Card title="Item Tree Columns" icon="table-columns" href="/plugins/item-tree">
+    Add sortable columns to the main items list with a custom data provider or cell renderer.
+  </Card>
+  <Card title="Menus" icon="bars" href="/plugins/menus">
+    Insert menu items, separators, and submenus into any of Zotero's menubar, context, or toolbar menus in both the main window and the reader.
+  </Card>
+  <Card title="Localization" icon="language" href="/plugins/localization">
+    Ship Fluent `.ftl` files for any language; Zotero automatically merges them into its translation system so your strings work with `data-l10n-id`.
+  </Card>
+</CardGroup>
+
+## Plugin architecture
+
+### XPI packaging and the Add-on Manager
+
+A Zotero plugin is a ZIP file with the `.xpi` extension. Zotero uses the Firefox Add-on Manager (`AddonManager`) to discover, install, enable, and disable plugins — not a custom plugin loader. Plugins therefore follow the same packaging rules as Firefox extensions: a `manifest.json` at the root, icons, and whatever JS/resource files you need.
+
+<Note>
+  Zotero uses **bootstrap-style** (formerly called "restartless") extensions. There is no `install.rdf`, and you do not need to restart Zotero when installing or updating a plugin.
+</Note>
+
+### The bootstrap.js entry point
+
+Every plugin must have a `bootstrap.js` at its root. Zotero loads this file into a sandboxed scope and calls four well-known functions on it throughout the plugin's life. The sandbox receives the `Zotero` object, `ChromeUtils`, `Services`, and several other Mozilla globals automatically — you don't need to import them.
+
+```
+plugin-root/
+├── manifest.json
+├── bootstrap.js          ← required entry point
+├── prefs.js              ← optional default preferences
+└── locale/
+    └── en-US/
+        └── my-plugin.ftl ← optional Fluent strings
+```
+
+<Steps>
+  <Step title="startup(data, reason)">
+    Called when the plugin is first activated — either at app startup, after install, or when the user re-enables the plugin. Register your item pane sections, tree columns, and menus here.
+  </Step>
+  <Step title="shutdown(data, reason)">
+    Called when the plugin is disabled, uninstalled, or when Zotero is closing. Release resources and, if you registered API objects manually, unregister them here.
+  </Step>
+  <Step title="onMainWindowLoad({ window })">
+    Called each time a new Zotero main window finishes loading. Use this if your plugin needs to interact with window-level DOM elements.
+  </Step>
+  <Step title="onMainWindowUnload({ window })">
+    Called when a main window is about to close. Clean up any per-window state here.
+  </Step>
+</Steps>
+
+### Lifecycle REASONS constants
+
+The `reason` argument passed to each function is one of the following numeric constants. The constants are injected directly into the bootstrap scope, so you can reference them by name without any import.
+
+| Constant | Value | When fired |
+|---|---|---|
+| `APP_STARTUP` | 1 | Zotero is starting up |
+| `APP_SHUTDOWN` | 2 | Zotero is shutting down |
+| `ADDON_ENABLE` | 3 | User enabled the plugin |
+| `ADDON_DISABLE` | 4 | User disabled the plugin |
+| `ADDON_INSTALL` | 5 | Plugin was just installed |
+| `ADDON_UNINSTALL` | 6 | Plugin is being uninstalled |
+| `ADDON_UPGRADE` | 7 | Plugin was upgraded to a newer version |
+| `ADDON_DOWNGRADE` | 8 | Plugin was downgraded to an older version |
+| `MAIN_WINDOW_LOAD` | 9 | A main window finished loading |
+| `MAIN_WINDOW_UNLOAD` | 10 | A main window is closing |
+
+## Plugin manager APIs
+
+All manager APIs live on the `Zotero` global and follow the same pattern: `register…()` returns the registered key on success or `false` on failure, and `unregister…()` takes that key to remove it. When a plugin shuts down, all of its registrations are cleaned up automatically — you only need to call `unregister` explicitly if you want to remove something mid-session.
+
+| API | Register | Unregister |
+|---|---|---|
+| `Zotero.ItemPaneManager` | `registerSection(options)` | `unregisterSection(paneID)` |
+| `Zotero.ItemTreeManager` | `registerColumn(option)` | `unregisterColumn(dataKey)` |
+| `Zotero.MenuManager` | `registerMenu(options)` | `unregisterMenu(menuID)` |
+
+## Guides
+
+<CardGroup cols={2}>
+  <Card title="Bootstrap" icon="rocket" href="/plugins/bootstrap">
+    Complete bootstrap.js reference with all lifecycle functions, the data object, and a working example.
+  </Card>
+  <Card title="Item Pane" icon="sidebar" href="/plugins/item-pane">
+    Add custom sections to the item details panel.
+  </Card>
+  <Card title="Item Tree" icon="table-columns" href="/plugins/item-tree">
+    Register custom columns in the items list.
+  </Card>
+  <Card title="Menus" icon="bars" href="/plugins/menus">
+    Insert items into any of Zotero's menus.
+  </Card>
+  <Card title="Localization" icon="language" href="/plugins/localization">
+    Ship Fluent `.ftl` files for translated strings.
+  </Card>
+</CardGroup>

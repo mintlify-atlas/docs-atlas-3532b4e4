@@ -1,0 +1,199 @@
+---
+title: "Zotero Sync System: Architecture and API Reference"
+sidebarTitle: "Sync"
+description: "Understand how Zotero's sync pipeline flows from syncRunner through syncEngine to the API, file storage options, reset modes, and how plugins should handle sync events."
+---
+
+Zotero's sync system keeps bibliographic data and attached files consistent across devices and the zotero.org cloud. It is a multi-layered pipeline built entirely from async JavaScript: a top-level runner coordinates access, an engine handles per-library object diffing, an API client communicates with the Zotero server, and local state management tracks what has already been synced. Understanding this pipeline is essential when building plugins that either trigger syncs programmatically or need to react correctly to data arriving from the server.
+
+## Pipeline Overview
+
+The sync system is organised into four cooperating modules under `chrome/content/zotero/xpcom/sync/`.
+
+<Steps>
+  <Step title="syncRunner.js → Zotero.Sync.Runner">
+    The public entry point. Exposes `sync()`, guards against concurrent syncs, checks API credentials, waits for active database transactions to finish, updates the UI sync icon, and iterates over each library that needs syncing. Also manages the auto-sync timer and user-facing error reporting.
+  </Step>
+  <Step title="syncEngine.js → Zotero.Sync.Data.Engine">
+    Instantiated once per library per sync. Manages the download → conflict-resolution → upload loop. Tracks download and upload result codes (`DOWNLOAD_RESULT_*`, `UPLOAD_RESULT_*`) and decides whether to continue, restart the loop, or abort.
+  </Step>
+  <Step title="syncAPIClient.js → Zotero.Sync.APIClient">
+    A stateless HTTP client that wraps all calls to the Zotero Web API (v3 at `https://api.zotero.org`). Handles pagination (`getPaginatedResults()`), gzip compression for uploads, rate-limit backoff, and response parsing. Maximum of 100 objects per request (`MAX_OBJECTS_PER_REQUEST`).
+  </Step>
+  <Step title="syncLocal.js → Zotero.Sync.Data.Local">
+    Reads and writes local sync-state metadata: library versions, object versions, unsynced queues, and credential storage. Also holds `hasCredentials()`, which `Zotero.Sync.Runner.enabled` delegates to.
+  </Step>
+</Steps>
+
+File sync has its own parallel pipeline: `storageEngine.js` orchestrates file transfers while `zfs.js` (Zotero File Storage) and `webdav.js` handle the two supported storage backends.
+
+## Starting a Sync Programmatically
+
+`Zotero.Sync.Runner.sync()` is wrapped with `Zotero.serial()`, meaning concurrent calls are automatically serialised — a second call waits until the first finishes rather than running in parallel.
+
+```javascript
+// Start a full sync of all libraries
+await Zotero.Sync.Runner.sync();
+
+// Background sync — suppresses most user-facing dialogs
+await Zotero.Sync.Runner.sync({ background: true });
+
+// Sync only specific libraries (by integer library ID)
+await Zotero.Sync.Runner.sync({
+  libraries: [Zotero.Libraries.userLibraryID, groupLibraryID]
+});
+```
+
+<Note>
+  `Zotero.Sync.Runner.sync()` resolves to `false` if sync cannot start (e.g. no API key configured, or another sync is already in progress and this call is queued). Check `Zotero.Sync.Runner.syncInProgress` before calling if you need to avoid queuing.
+</Note>
+
+## Sync State Properties
+
+`Zotero.Sync.Runner` exposes several read-only properties for inspecting the current sync state.
+
+| Property | Type | Description |
+|---|---|---|
+| `enabled` | `Boolean` | `true` if an API key is configured (via login manager or `apiKey` setter) |
+| `syncInProgress` | `Boolean` | `true` while a sync operation is actively running |
+| `lastSyncStatus` | `String` | Human-readable label describing the outcome of the most recent sync (e.g. `"Last synced: 2 minutes ago"`) |
+| `baseURL` | `String` | Resolved API base URL (`ZOTERO_CONFIG.API_URL` by default, overridable via `Zotero.Prefs`) |
+| `apiVersion` | `Integer` | API protocol version (`ZOTERO_CONFIG.API_VERSION`, currently `3`) |
+
+```javascript
+if (!Zotero.Sync.Runner.enabled) {
+  Zotero.debug('Sync not configured — no API key');
+  return;
+}
+
+if (Zotero.Sync.Runner.syncInProgress) {
+  Zotero.debug('Sync already running, skipping');
+  return;
+}
+
+Zotero.debug('Last status: ' + Zotero.Sync.Runner.lastSyncStatus);
+await Zotero.Sync.Runner.sync();
+```
+
+## Auto-Sync and Manual Sync
+
+Zotero supports two sync modes, controlled by user preferences.
+
+<CardGroup cols={2}>
+  <Card title="Auto-Sync" icon="clock">
+    Triggered automatically after item modifications, on application focus, and on a timer. Controlled by the `sync.autoSync` preference. Auto-syncs are launched with `{ background: true }`, which suppresses conflict-resolution dialogs and certain error alerts.
+  </Card>
+  <Card title="Manual Sync" icon="rotate">
+    Triggered by the user clicking the sync toolbar button or by calling `Zotero.Sync.Runner.sync()` without `background: true`. Shows all dialogs and error messages. Used when the user explicitly wants to check for changes or resolve conflicts.
+  </Card>
+</CardGroup>
+
+The internal `_autoSyncTimer` is reset every time a data change is detected. If `_delaySyncUntil` is set (for example, while the browser connector's target-selector overlay is open), the runner spins in a wait loop until that time has passed before proceeding.
+
+## File Storage Options
+
+Attached files are synced separately from bibliographic metadata. Two storage backends are supported.
+
+<Tabs>
+  <Tab title="Zotero File Storage (ZFS)">
+    The default backend, managed by `zfs.js`. Files are uploaded to and downloaded from Zotero's own cloud storage at `https://files.zotero.net`. ZFS uses a quota-based model. Each library maintains a `storageVersion` alongside its `libraryVersion`; the storage engine compares these to determine whether file re-syncing is needed.
+
+    ZFS file sync is handled by `Zotero.Sync.Storage.Mode.ZFS` and requires no additional configuration beyond a valid API key.
+  </Tab>
+  <Tab title="WebDAV">
+    An alternative backend for users who prefer self-hosted or third-party storage (e.g. Nextcloud, Box, a personal server). Configured with a WebDAV URL, username, and password in Preferences → Sync. Implemented in `webdav.js`.
+
+    WebDAV only syncs the personal library; group library files always use ZFS.
+
+    ```
+    Zotero.Sync.Storage.Mode.WebDAV
+      └── webdav.js  — upload/download/verify/purge operations
+    ```
+  </Tab>
+</Tabs>
+
+## Reset Modes
+
+When data divergence is too severe to resolve through normal conflict resolution — for example, after a database restore or account migration — a hard reset can overwrite one side with the other. The `resetMode` option is passed through the sync pipeline all the way to `syncEngine.js`.
+
+| Constant | Value | Effect |
+|---|---|---|
+| `Zotero.Sync.Runner.RESET_MODE_FROM_SERVER` | `1` | Discard all local changes; overwrite with server state |
+| `Zotero.Sync.Runner.RESET_MODE_TO_SERVER` | `2` | Discard all server changes; overwrite with local state |
+
+```javascript
+// Replace local library with the server's authoritative copy
+await Zotero.Sync.Runner.sync({
+  resetMode: Zotero.Sync.Runner.RESET_MODE_FROM_SERVER
+});
+
+// Push local library to server, overwriting everything there
+await Zotero.Sync.Runner.sync({
+  resetMode: Zotero.Sync.Runner.RESET_MODE_TO_SERVER
+});
+```
+
+<Warning>
+  Reset modes are destructive. `RESET_MODE_FROM_SERVER` permanently discards any locally-modified items that have not yet been uploaded. `RESET_MODE_TO_SERVER` permanently overwrites the server's copy for all synced libraries. Expose these only through deliberate user-initiated UI flows.
+</Warning>
+
+## How the Engine Handles a Sync Cycle
+
+Each call to `Zotero.Sync.Data.Engine.start()` runs a loop that can restart itself if the server library version advances during upload (a common occurrence with concurrent clients).
+
+```
+start()
+  └── _runSync()
+        ├── _downloadUpdatedObjects()   — fetch new/changed versions from API
+        ├── _processDownloadedObjects() — apply to local DB via syncLocal.js
+        ├── _uploadObjects()            — batch-upload locally changed objects
+        └── (restart if version conflict)
+```
+
+Upload batches are limited to 10 objects (`uploadBatchSize`); deletion batches to 25 (`uploadDeletionBatchSize`). Up to 5 upload retries are attempted (`maxUploadTries`) before the engine marks the library as failed and moves on.
+
+## How Plugins Should Handle Sync
+
+Plugins should **not** try to intercept or modify the sync pipeline directly. The correct pattern is to observe Notifier events — sync fires `start` and `finish` events on the `sync` object type, and any items created or modified by an incoming sync produce the same `add`/`modify` events as user edits.
+
+```javascript
+// Register a Notifier observer to react after sync completes
+let observerID = Zotero.Notifier.registerObserver(
+  {
+    notify: function (event, type, ids, extraData) {
+      if (type === 'sync' && event === 'finish') {
+        // Sync cycle finished — check for newly arrived items
+        Zotero.debug('Sync finished');
+      }
+
+      if (type === 'item' && event === 'add') {
+        // React to newly added items (including those from sync)
+        for (let id of ids) {
+          Zotero.debug('Item added/synced: ' + id);
+        }
+      }
+    }
+  },
+  ['sync', 'item']
+);
+
+// Clean up in your plugin's shutdown hook
+Zotero.Notifier.unregisterObserver(observerID);
+```
+
+<Tip>
+  Items downloaded during a sync pass through the same Notifier pipeline as items created interactively. There is no need to distinguish between "synced" and "local" additions in most plugin logic — just observe `item:add` and `item:modify`.
+</Tip>
+
+## API Client Internals
+
+`Zotero.Sync.APIClient` wraps all HTTP communication. Key configuration:
+
+- **Base URL**: resolved from `ZOTERO_CONFIG.API_URL` (default `https://api.zotero.org/`)
+- **API version**: sent as the `Zotero-API-Version` request header
+- **Rate limiting**: three backoff intervals — 30 s, 60 s, 300 s (`rateDelayIntervals`)
+- **Concurrency**: up to 4 concurrent requests via `ConcurrentCaller`
+- **Compression**: request bodies ≥ 1,000 bytes are gzip-compressed (`MIN_GZIP_SIZE`)
+- **Upload timeout**: 120,000 ms (`UPLOAD_TIMEOUT`)
+
+The client is instantiated by `Zotero.Sync.Runner.getAPIClient()` at the start of each sync and is not intended for direct use in plugins.

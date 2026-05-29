@@ -1,0 +1,128 @@
+{
+  "projectType": "framework",
+  "projectName": "Zotero",
+  "projectDescription": "Zotero is a free, open-source desktop research management application built on Mozilla technology that lets developers collect, organize, annotate, cite, and share research sources — and extend its functionality through a plugin API.",
+  "theme": "maple",
+  "primaryColor": "#b2332b",
+  "lightColor": "#955d5a",
+  "darkColor": "#242424",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "architecture"
+            ]
+          },
+          {
+            "group": "Building from Source",
+            "pages": [
+              "building/setup",
+              "building/build-system",
+              "building/testing"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/data-model",
+              "concepts/database",
+              "concepts/sync",
+              "concepts/translators"
+            ]
+          },
+          {
+            "group": "Plugin Development",
+            "pages": [
+              "plugins/overview",
+              "plugins/bootstrap",
+              "plugins/item-pane",
+              "plugins/item-tree",
+              "plugins/menus",
+              "plugins/localization"
+            ]
+          },
+          {
+            "group": "Local API & Connector",
+            "pages": [
+              "local-api/overview",
+              "local-api/endpoints",
+              "local-api/connector"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Data Objects",
+            "pages": [
+              "api/item",
+              "api/collection",
+              "api/search",
+              "api/library"
+            ]
+          },
+          {
+            "group": "Core Modules",
+            "pages": [
+              "api/zotero-db",
+              "api/zotero-notifier",
+              "api/zotero-prefs",
+              "api/zotero-http"
+            ]
+          },
+          {
+            "group": "Plugin APIs",
+            "pages": [
+              "api/plugin-api-base",
+              "api/item-pane-manager",
+              "api/item-tree-manager",
+              "api/menu-manager"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "ORM-like data model for Items, Collections, Searches, Libraries, and Feeds",
+    "SQLite database via Mozilla mozStorage with async transaction API",
+    "Bidirectional sync with Zotero API server (api.zotero.org) and WebDAV file storage",
+    "760+ web translators for importing metadata from websites",
+    "Plugin system using the Firefox Add-on Manager with startup/shutdown lifecycle hooks",
+    "Plugin APIs for extending item panes, item tree columns, and context menus",
+    "Local HTTP API (localhost:23119) compatible with the Zotero web API v3",
+    "Browser Connector integration for saving items from the web",
+    "PDF/EPUB/snapshot reader with annotations (submodule)",
+    "Rich text note editor (submodule)",
+    "CSL citation processing via citeproc-rs WASM",
+    "Custom XUL/React UI with localization via Fluent (.ftl) files"
+  ],
+  "publicApiSurface": [
+    "Zotero.Item — create, read, update, delete research items with async saveTx()",
+    "Zotero.Items — cache and query items by library, type, key, or tag",
+    "Zotero.Collection — organize items into hierarchical collections",
+    "Zotero.Collections — manage collection caches and membership queries",
+    "Zotero.Search / Zotero.Searches — saved searches with advanced conditions",
+    "Zotero.Libraries — manage user library, group libraries, and feeds",
+    "Zotero.DB.queryAsync() / executeTransaction() — raw SQLite access",
+    "Zotero.Notifier.trigger() / register() — event system for data changes",
+    "Zotero.Prefs.get() / set() — persistent application preferences",
+    "Zotero.HTTP.request() — Mozilla-based HTTP client",
+    "Zotero.Sync.Runner — orchestrate full data and file sync",
+    "Zotero.Attachments.importFromFile() / importFromURL() — manage attached files",
+    "Zotero.Plugins — bootstrap plugin lifecycle (startup/shutdown)",
+    "Zotero.ItemPaneManager.register() — add custom sections to the item pane",
+    "Zotero.ItemTreeManager.registerColumn() — add custom columns to the item tree",
+    "Zotero.MenuManager.addMenuItem() — inject menu items into native menus",
+    "Local API endpoints: GET /api/users/{userID}/items, /collections, /searches",
+    "Zotero.Server.Connector — browser connector endpoints on localhost:23119"
+  ]
+}

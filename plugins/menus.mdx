@@ -1,0 +1,287 @@
+---
+title: "Adding Custom Menu Items to Zotero Menus"
+sidebarTitle: "Menus"
+description: "Use Zotero.MenuManager.registerMenu() to insert menu items, separators, and submenus into any of Zotero's menubar, context, and toolbar menus across both windows."
+---
+
+Zotero's `MenuManager` API lets plugins add items to any menu in the application — from the main window's menubar and right-click context menus to the built-in reader window menus and the item pane's info row context menu. Items are registered as data structures and rendered into the live DOM when the menu opens, so they work correctly across multiple windows and persist across menu open/close cycles.
+
+## Registering a menu
+
+```javascript
+const menuID = Zotero.MenuManager.registerMenu(options);
+```
+
+Returns a namespaced `menuID` string on success, or `false` if validation fails. Pass this value to `unregisterMenu()` if you need to remove the registration mid-session.
+
+### Top-level options
+
+<ParamField path="menuID" type="string" required>
+  A unique identifier for this menu registration within your plugin. Namespaced with `pluginID` internally.
+</ParamField>
+
+<ParamField path="pluginID" type="string" required>
+  Your plugin's extension ID. Used to auto-remove all menus when the plugin is disabled or uninstalled.
+</ParamField>
+
+<ParamField path="target" type="string" required>
+  The menu into which items should be inserted. Must be one of the valid target strings listed below.
+</ParamField>
+
+<ParamField path="menus" type="MenuData[]" required>
+  An array of one or more menu item definitions. Must not be empty. See [Menu item types](#menu-item-types) below.
+</ParamField>
+
+## Valid targets
+
+<Accordion title="Main window — menubar">
+
+| Target | Description |
+|---|---|
+| `main/menubar/file` | File menu in the main window menubar |
+| `main/menubar/edit` | Edit menu |
+| `main/menubar/view` | View menu |
+| `main/menubar/go` | Go menu |
+| `main/menubar/tools` | Tools menu |
+| `main/menubar/help` | Help menu |
+
+</Accordion>
+
+<Accordion title="Main window — library context menus">
+
+| Target | Description |
+|---|---|
+| `main/library/item` | Right-click context menu on items in the item tree (grouped) |
+| `main/library/collection` | Right-click context menu on collections (grouped) |
+| `main/library/addAttachment` | "Add Attachment" submenu in the toolbar and File menu |
+| `main/library/addNote` | "New Note" submenu in the toolbar and File menu |
+| `main/tab` | Tab bar context menu |
+
+</Accordion>
+
+<Accordion title="Reader window — menubar">
+
+| Target | Description |
+|---|---|
+| `reader/menubar/file` | File menu in the reader window |
+| `reader/menubar/edit` | Edit menu in the reader window |
+| `reader/menubar/view` | View menu in the reader window |
+| `reader/menubar/go` | Go menu in the reader window |
+| `reader/menubar/window` | Window menu in the reader window |
+
+</Accordion>
+
+<Accordion title="Item pane and notes pane">
+
+| Target | Description |
+|---|---|
+| `itemPane/info/row` | Context menu on info rows in the item pane Info section |
+| `notesPane/addItemNote` | "Add Item Note" button dropdown in the notes pane |
+| `notesPane/addStandaloneNote` | "Add Standalone Note" button dropdown in the notes pane |
+| `sidenav/locate` | Locate button in the item pane sidenav |
+
+</Accordion>
+
+## Menu item types
+
+Each object in the `menus` array must have a `menuType` property:
+
+### menuitem
+
+A clickable menu item with an optional label, icon, and command handler:
+
+```javascript
+{
+  menuType: 'menuitem',
+  l10nID: 'my-plugin-action',       // Fluent message ID for label
+  icon: 'chrome://my-plugin/content/icon16.svg',
+  onCommand: (event, context) => {
+    // Runs when the menu item is clicked
+    context.setEnabled(false);      // Disable after click, if desired
+  },
+}
+```
+
+### separator
+
+A horizontal dividing line between menu items:
+
+```javascript
+{ menuType: 'separator' }
+```
+
+<Note>
+  Top-level separators are **not allowed** for grouped targets (`main/library/item` and `main/library/collection`). Zotero automatically adds a separator before the plugin group in those menus.
+</Note>
+
+### submenu
+
+A menu that opens a nested popup when hovered:
+
+```javascript
+{
+  menuType: 'submenu',
+  l10nID: 'my-plugin-submenu',
+  icon: 'chrome://my-plugin/content/icon16.svg',
+  menus: [
+    { menuType: 'menuitem', l10nID: 'my-plugin-option-1', onCommand: handler1 },
+    { menuType: 'separator' },
+    { menuType: 'menuitem', l10nID: 'my-plugin-option-2', onCommand: handler2 },
+  ],
+}
+```
+
+## MenuData fields
+
+All menu item types share these optional fields:
+
+<ParamField path="l10nID" type="string">
+  A Fluent message ID for the menu item label. The message should define a `.label` attribute for `menuitem` and `menu` elements.
+</ParamField>
+
+<ParamField path="l10nArgs" type="string">
+  JSON-encoded arguments for the Fluent message, e.g. `'{"count": 5}'`.
+</ParamField>
+
+<ParamField path="icon" type="string">
+  URI to a 16×16 icon. Use SVGs with `fill="context-fill"` for automatic hover and dark mode support.
+</ParamField>
+
+<ParamField path="darkIcon" type="string">
+  Separate icon URI for dark mode. Falls back to `icon` if not set.
+</ParamField>
+
+<ParamField path="enableForTabTypes" type="string[]">
+  Restrict the menu item to specific tab types. Only applicable to main window menubar and reader menubar targets. Available values: `"library"`, `"reader"`, `"reader/pdf"`, `"reader/epub"`, `"reader/snapshot"`, `"reader/*"` (all reader types).
+</ParamField>
+
+<ParamField path="onShowing" type="function">
+  Called just before the menu is displayed. Use this to update the item's label, enabled state, or visibility based on current context. Receives `(event, context)`.
+</ParamField>
+
+<ParamField path="onShown" type="function">
+  Called after the menu has become visible.
+</ParamField>
+
+<ParamField path="onHiding" type="function">
+  Called just before the menu is hidden.
+</ParamField>
+
+<ParamField path="onHidden" type="function">
+  Called after the menu is hidden.
+</ParamField>
+
+<ParamField path="onCommand" type="function">
+  Called when a `menuitem` is clicked. Receives `(event, context)`.
+</ParamField>
+
+### The context object
+
+Event callbacks (`onShowing`, `onCommand`, etc.) receive a `context` object with these utilities:
+
+| Property / Method | Description |
+|---|---|
+| `context.menuElem` | The live XUL element for this menu item |
+| `context.setL10nArgs(args)` | Update Fluent arguments dynamically |
+| `context.setEnabled(bool)` | Enable or disable the menu item |
+| `context.setVisible(bool)` | Show or hide the menu item |
+| `context.setIcon(icon, darkIcon?)` | Change the icon dynamically |
+
+## Grouped targets
+
+The `main/library/item` and `main/library/collection` context menus are **grouped targets**. Zotero automatically places all plugin items for these menus after a separator and, when there are too many items to fit on screen, collapses excess items into a "More…" submenu. Because grouping handles separators automatically, your top-level `menus` array must not contain `separator` items for these targets.
+
+## CUSTOM_MENU_CLASS
+
+All menu elements injected by `MenuManager` receive the CSS class `zotero-custom-menu-item` in addition to their internal key classes. This allows you to query or style them with:
+
+```javascript
+doc.querySelectorAll('.zotero-custom-menu-item')
+```
+
+When a plugin is unregistered, Zotero queries all open windows for elements matching the plugin's key classes and removes them immediately.
+
+## Unregistering a menu
+
+```javascript
+Zotero.MenuManager.unregisterMenu(menuID)
+```
+
+Pass the value returned by `registerMenu`. Zotero removes the corresponding DOM elements from all open windows immediately. You do not need to call this in `shutdown` — all menus are cleaned up automatically when the plugin shuts down.
+
+## Examples
+
+### Context menu item on selected items
+
+```javascript
+Zotero.MenuManager.registerMenu({
+  menuID: 'send-to-service',
+  pluginID: 'my-plugin@example.com',
+  target: 'main/library/item',
+  menus: [
+    {
+      menuType: 'menuitem',
+      l10nID: 'my-plugin-send-to-service',
+      icon: 'chrome://my-plugin/content/send16.svg',
+      onShowing: (event, context) => {
+        let items = Zotero.getActiveZoteroPane()?.getSelectedItems();
+        context.setEnabled(items && items.length > 0);
+      },
+      onCommand: (event, context) => {
+        let items = Zotero.getActiveZoteroPane()?.getSelectedItems() || [];
+        for (let item of items) {
+          Zotero.debug(`Sending item ${item.key} to service`);
+        }
+      },
+    },
+  ],
+});
+```
+
+### Submenu in the Tools menu
+
+```javascript
+Zotero.MenuManager.registerMenu({
+  menuID: 'my-plugin-tools',
+  pluginID: 'my-plugin@example.com',
+  target: 'main/menubar/tools',
+  menus: [
+    {
+      menuType: 'submenu',
+      l10nID: 'my-plugin-tools-menu',
+      icon: 'chrome://my-plugin/content/icon16.svg',
+      menus: [
+        {
+          menuType: 'menuitem',
+          l10nID: 'my-plugin-tools-analyze',
+          onCommand: () => { /* run analysis */ },
+        },
+        {
+          menuType: 'separator',
+        },
+        {
+          menuType: 'menuitem',
+          l10nID: 'my-plugin-tools-settings',
+          onCommand: () => { /* open settings */ },
+        },
+      ],
+    },
+  ],
+});
+```
+
+The corresponding Fluent file entries:
+
+```fluent
+my-plugin-tools-menu =
+  .label = My Plugin
+
+my-plugin-tools-analyze =
+  .label = Analyze Selected Items…
+
+my-plugin-tools-settings =
+  .label = My Plugin Settings…
+
+my-plugin-send-to-service =
+  .label = Send to My Service
+```

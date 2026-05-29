@@ -1,0 +1,133 @@
+---
+title: "Setting Up the Zotero Development Environment"
+sidebarTitle: "Setup"
+description: "Clone the Zotero repository with all submodules, install Node.js dependencies, and start the build watcher for active development."
+---
+
+Getting your local Zotero development environment running involves a few deliberate steps: cloning the repository with its submodules, installing Node.js packages, and then triggering the initial build. Because Zotero is a XUL/XHTML application built on a Mozilla platform — not Electron or a web app — the source tree is wired together in ways that differ from typical Node.js projects, so it is worth understanding each step before diving in.
+
+## Prerequisites
+
+Before cloning the repository, make sure the following are available on your machine.
+
+<AccordionGroup>
+  <Accordion title="Node.js (LTS recommended)">
+    Zotero's build system is a custom Node.js pipeline in `js-build/`. Any current LTS release of Node.js works. Verify you have it:
+
+    ```bash
+    node --version
+    npm --version
+    ```
+  </Accordion>
+
+  <Accordion title="Git with submodule support">
+    The repository contains several nested Git submodules. A standard Git installation (≥ 2.x) is all that is required. Cloning with `--recursive` handles the initial submodule checkout automatically.
+  </Accordion>
+
+  <Accordion title="A built Zotero application for running tests">
+    Tests execute inside a real Zotero application instance. The `test/runtests.sh` script expects the Zotero binary to be present at `app/staging/Zotero.app/Contents/MacOS/zotero` (macOS) or `app/staging/Zotero_linux-x86_64/zotero` (Linux). You can override the path with the `-x` flag. See the [Testing](/building/testing) page for details.
+  </Accordion>
+</AccordionGroup>
+
+## Cloning the Repository
+
+Clone with `--recursive` so that all submodules are checked out in one step:
+
+```bash
+git clone --recursive https://github.com/zotero/zotero
+cd zotero
+```
+
+If you already cloned without `--recursive`, initialise and update the submodules manually:
+
+```bash
+git submodule update --init --recursive
+```
+
+### Submodules Explained
+
+Zotero ships several major features as independent repositories included as submodules. You will encounter these directories regularly:
+
+| Path | Purpose |
+|---|---|
+| `reader/` | PDF, EPUB, and snapshot reader with annotations |
+| `note-editor/` | Rich-text note editing component |
+| `document-worker/` | PDF extraction and manipulation |
+| `translators/` | 760+ web translators for importing metadata |
+| `styles/` | CSL citation style files |
+| `chrome/content/zotero/xpcom/utilities/` | Shared utility library |
+| `chrome/content/zotero/xpcom/translate/` | Translation framework |
+| `resource/SingleFile/` | Web-page archiving |
+
+<Note>
+  When switching branches or pulling upstream changes, run `git submodule update --recursive` to keep the submodules in sync with whatever commit the branch expects.
+</Note>
+
+## Installing Dependencies
+
+From the repository root, install all Node.js build and dev dependencies:
+
+```bash
+npm install
+```
+
+This pulls in the Babel toolchain, Dart Sass, Browserify, ESLint, Mocha, Chai, Sinon, and everything else declared in `package.json`. Nothing is published to npm, so the `private: true` flag in `package.json` prevents accidental publishing.
+
+## Running for Development
+
+For day-to-day development, the `start` script performs a full build and then launches a file-watcher that incrementally rebuilds when source files change:
+
+```bash
+npm start
+```
+
+Under the hood this runs `node ./js-build/build.js` followed by `node ./js-build/watch.js`. The watcher uses [chokidar](https://github.com/paulmillr/chokidar) to detect changes to JS/JSX, SCSS, and other tracked files and recompiles only what changed.
+
+<Tip>
+  If you want a clean slate before the initial build — for example after a large rebase — run `npm run clean-build` instead. This deletes all existing build output before rebuilding from scratch.
+</Tip>
+
+## The `build/` Directory
+
+The Zotero application does **not** read source files directly. Everything the running application consumes is routed through the `build/` directory, which is populated by the build system via a combination of:
+
+- **Transpiled JS/JSX** — Babel-processed copies of source files
+- **Compiled CSS** — Dart Sass output from `scss/`
+- **Browserified bundles** — npm packages bundled for the XUL environment
+- **Symlinks** — non-JS, non-SCSS files linked directly from source
+
+<Warning>
+  Never edit files inside `build/` directly. They are overwritten on every build. All changes must be made to the source files in the repository root.
+</Warning>
+
+## Quick-Reference: Common Commands
+
+<CodeGroup>
+```bash Install
+npm install
+```
+
+```bash Build and watch (recommended)
+npm start
+```
+
+```bash Full rebuild from scratch
+npm run clean-build
+```
+
+```bash Build once without watching
+npm run build
+```
+
+```bash SCSS only
+npm run sass
+```
+
+```bash JS/JSX only
+npm run js
+```
+
+```bash Clean build output
+npm run clean
+```
+</CodeGroup>

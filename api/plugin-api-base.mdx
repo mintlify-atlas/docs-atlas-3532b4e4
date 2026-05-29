@@ -1,0 +1,235 @@
+---
+title: "PluginAPIBase — Zotero Plugin API Foundation Class"
+sidebarTitle: "Plugin API Base"
+description: "Base class for all Zotero plugin API managers. Covers configuration, option registration, validation, lifecycle hooks, and the type-definition system."
+---
+
+`PluginAPIBase` is the abstract foundation that every Zotero plugin API manager extends. It provides a unified interface for registering and unregistering named option objects, validating them against a schema, notifying the application when something changes, and automatically cleaning up a plugin's registrations when the plugin shuts down.
+
+You will never instantiate `PluginAPIBase` directly — instead you work with the concrete managers that extend it: [`Zotero.ItemPaneManager`](/api/item-pane-manager), [`Zotero.ItemTreeManager`](/api/item-tree-manager), and [`Zotero.MenuManager`](/api/menu-manager). Understanding the base class helps you interpret validation errors and author correct option objects for any of those managers.
+
+---
+
+## Configuration
+
+Every subclass configures itself by assigning a `PluginAPIConfig` object to `this.config` in its constructor. This object governs the behaviour of all base-class methods.
+
+<ParamField path="_config" type="PluginAPIConfig" required>
+  Internal configuration object set by each subclass.
+
+  <Expandable title="PluginAPIConfig properties">
+    <ParamField path="apiName" type="string" required>
+      Human-readable name used in log and warning messages, e.g. `"ItemPaneSectionAPI"`.
+    </ParamField>
+    <ParamField path="mainKeyName" type="string" required>
+      The property name in every registered option object that uniquely identifies it, e.g. `"paneID"`, `"dataKey"`, or `"menuID"`. The value is namespaced with `pluginID` at registration time.
+    </ParamField>
+    <ParamField path="pluginIDKeyName" type="string" required>
+      The property name in every option object that holds the owning plugin's ID. Defaults to `"pluginID"`.
+    </ParamField>
+    <ParamField path="notifyType" type="string" required>
+      Zotero notifier type dispatched after each change, e.g. `"itempane"` or `"itemtree"`. Set to `false` to disable notifications.
+    </ParamField>
+    <ParamField path="notifyAction" type="string" required>
+      Zotero notifier action dispatched alongside `notifyType`, e.g. `"refresh"`.
+    </ParamField>
+    <ParamField path="optionTypeDefinition" type="Record<string, PluginAPIOptDefValue>" required>
+      Schema describing the shape of option objects that may be registered. Each key maps to a `PluginAPIOptDefValue` (see [Type Definitions](#type-definitions) below).
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+---
+
+## Properties
+
+<ResponseField name="updateID" type="string">
+  A random string that changes every time the registered option set is modified. Useful for cache-busting downstream consumers that cache the option list.
+</ResponseField>
+
+<ResponseField name="options" type="object[]">
+  Shallow copies of every currently registered option object, returned as an array. Mutations to these copies do not affect the internal cache.
+</ResponseField>
+
+<ResponseField name="data" type="{ updateID: string, options: object[] }">
+  Convenience accessor combining `updateID` and `options` into a single object — the shape consumed by Zotero's internal UI components.
+</ResponseField>
+
+---
+
+## Methods
+
+### register(option)
+
+Registers a new option object. The option is validated against `_config.optionTypeDefinition`, its main key is namespaced, and a plugin-shutdown observer is automatically installed to remove the option when the owning plugin is disabled or removed.
+
+<ParamField path="option" type="object" required>
+  The option object to register. Must include the key named by `_config.mainKeyName` and the key named by `_config.pluginIDKeyName`, plus any fields required by `_config.optionTypeDefinition`.
+</ParamField>
+
+<ResponseField name="returns" type="string | false">
+  The namespaced main key of the registered option on success (e.g. `"my-plugin@example.com-myPane"`), or `false` if validation fails.
+</ResponseField>
+
+---
+
+### unregister(mainKey)
+
+Removes a previously registered option by its (namespaced) main key and triggers a refresh notification.
+
+<ParamField path="mainKey" type="string" required>
+  The exact value returned by a prior `register()` call.
+</ParamField>
+
+<ResponseField name="returns" type="boolean">
+  `true` if the option was found and removed; `false` if no option with that key exists.
+</ResponseField>
+
+---
+
+## Type Definitions
+
+The `optionTypeDefinition` map controls how `register()` validates every field of an incoming option object. Each entry in the map is a `PluginAPIOptDefValue`, which can take one of three forms:
+
+### String shorthand
+
+Passing a plain string is equivalent to `{ type: string, optional: false }`.
+
+```javascript
+// Require a string field named "label"
+optionTypeDefinition: {
+  label: "string",
+}
+```
+
+### Function shorthand
+
+Passing a function is treated as a check hook: `{ optional: false, checkHook: fn }`. The function receives the field value and must return `true` if valid, or an error string if not.
+
+```javascript
+optionTypeDefinition: {
+  position: (value) => {
+    if (!["start", "end"].includes(value)) {
+      return `"position" must be "start" or "end", got ${value}`;
+    }
+    return true;
+  },
+}
+```
+
+### PluginAPIOptDefConfig object
+
+The full config form allows combining all constraints:
+
+<ParamField path="PluginAPIOptDefConfig" type="object">
+  Full type-definition config for a single field.
+
+  <Expandable title="PluginAPIOptDefConfig properties">
+    <ParamField path="type" type="string">
+      Expected `typeof` value: `"string"`, `"number"`, `"boolean"`, `"function"`, `"object"`, `"array"`, or `"any"`.
+    </ParamField>
+    <ParamField path="optional" type="boolean">
+      When `true` the field may be omitted entirely. Defaults to `false`.
+    </ParamField>
+    <ParamField path="checkHook" type="(value: any) => boolean | string">
+      Additional validation function. Return `true` to pass, or an error string to fail.
+    </ParamField>
+    <ParamField path="children" type="PluginAPIOptDefConfig">
+      Recursive type definition applied to each element when `type` is `"array"`, or to the object itself when `type` is `"object"`.
+    </ParamField>
+    <ParamField path="fallbackReturn" type="any">
+      When the field is a `function` and its execution throws, this value is returned instead of `null`. Useful for data-provider functions that must not crash the UI.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<Note>
+  All registered functions are automatically wrapped in a try/catch by the base class. If a function throws at runtime, the error is logged and `fallbackReturn` (or `null`) is returned — the application never propagates the exception to the caller.
+</Note>
+
+---
+
+## Key namespacing
+
+When an option is registered its main key is automatically prefixed with the plugin ID and CSS-escaped:
+
+```
+CSS.escape(`${pluginID}-${mainKey}`)
+```
+
+This means the value you pass as `paneID: "myPane"` for plugin `"my-plugin@example.com"` becomes the registered key `"my-plugin\\@example\\.com-myPane"`. Always use the **return value** of `register()` when calling `unregister()`.
+
+---
+
+## Automatic plugin cleanup
+
+The first time a plugin calls `register()`, the base class registers a one-time shutdown observer via `Zotero.Plugins.addObserver`. When the plugin is disabled or removed, all of its registrations are removed and a refresh is triggered — you do not need to call `unregister()` in your shutdown hook for routine cleanup.
+
+<Warning>
+  You should still call `unregister()` explicitly if you want to remove a registration during the same session without restarting Zotero (for example, when rebuilding your UI after a settings change).
+</Warning>
+
+---
+
+## Complete example
+
+The following shows how a hypothetical subclass configures and uses `PluginAPIBase`.
+
+```javascript
+// Illustrative – real plugins use Zotero.ItemPaneManager etc. directly
+const { PluginAPIBase } = ChromeUtils.importESModule(
+  "chrome://zotero/content/xpcom/pluginAPI/pluginAPIBase.mjs"
+);
+
+class MyWidgetManager extends PluginAPIBase {
+  constructor() {
+    super();
+    this.config = {
+      apiName: "MyWidgetAPI",
+      mainKeyName: "widgetID",
+      pluginIDKeyName: "pluginID",
+      notifyType: "mywidget",
+      notifyAction: "refresh",
+      optionTypeDefinition: {
+        widgetID: "string",
+        pluginID: "string",
+        label: "string",
+        priority: {
+          type: "number",
+          optional: true,
+        },
+        onRender: {
+          type: "function",
+          fallbackReturn: null,
+        },
+      },
+    };
+  }
+}
+
+const manager = new MyWidgetManager();
+
+// Register a widget from a plugin
+const registeredID = manager.register({
+  widgetID: "my-fancy-widget",
+  pluginID: "my-plugin@example.com",
+  label: "Fancy Widget",
+  priority: 10,
+  onRender: ({ doc, container }) => {
+    const el = doc.createElement("span");
+    el.textContent = "Hello from my widget!";
+    container.appendChild(el);
+  },
+});
+
+if (registeredID === false) {
+  Zotero.warn("Widget registration failed — check the console for details.");
+} else {
+  Zotero.debug(`Widget registered with key: ${registeredID}`);
+  // registeredID === "my-plugin\\40example\\.com-my-fancy-widget"
+}
+
+// Later: remove the widget
+const removed = manager.unregister(registeredID);
+Zotero.debug(`Widget removed: ${removed}`); // true
+```

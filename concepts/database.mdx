@@ -1,0 +1,269 @@
+---
+title: "Zotero Database: SQLite and the DB API Layer"
+sidebarTitle: "Database"
+description: "Learn how Zotero accesses SQLite via Mozilla's mozStorage API, when to use transactions, and the full set of Zotero.DB query helpers with examples."
+---
+
+Zotero stores all bibliographic metadata, library structure, sync state, and settings in a single SQLite database located in the user's data directory. Access goes through `Zotero.DB`, a thin wrapper around Mozilla's mozStorage API (`resource://gre/modules/Sqlite.sys.mjs`) that adds async/await support, transaction management, parameter safety checks, and corruption detection. While the database is fully accessible for custom queries, most read and write operations should go through the [data model](/concepts/data-model) rather than raw SQL.
+
+## Architecture
+
+`Zotero.DBConnection` is the class that backs `Zotero.DB`. It is instantiated once at startup and attached to the global namespace as `Zotero.DB`. The database is opened in **exclusive locking mode** by default (`DB_LOCK_EXCLUSIVE = true`), which prevents concurrent access from a second Zotero instance and improves write throughput by eliminating shared-lock overhead.
+
+```
+Zotero.DB  ──►  Zotero.DBConnection  ──►  mozStorage (Sqlite.sys.mjs)  ──►  zotero.sqlite
+```
+
+The `MAX_BOUND_PARAMETERS` limit is 999, matching SQLite's compiled-in maximum. The connection automatically detects corruption strings in error messages and sets `_dbIsCorrupt` to trigger a recovery prompt.
+
+## Core Query Methods
+
+All query methods are asynchronous and must be `await`-ed. Parameters are passed as an array (or a single scalar value, which is auto-wrapped) and bound safely — there is no string interpolation.
+
+<Accordion title="Zotero.DB.queryAsync(sql, params)">
+  Executes any SQL statement and returns an array of row objects. Each row object has named properties corresponding to the selected columns. For `INSERT`, `UPDATE`, and `DELETE` statements the array will be empty.
+
+  ```javascript
+  // SELECT — returns an array of row objects
+  let rows = await Zotero.DB.queryAsync(
+    "SELECT itemID, key FROM items WHERE libraryID=?",
+    [libraryID]
+  );
+  for (let row of rows) {
+    Zotero.debug(row.itemID + ' / ' + row.key);
+  }
+
+  // UPDATE — returns []
+  await Zotero.DB.queryAsync(
+    "UPDATE items SET synced=? WHERE itemID=?",
+    [1, itemID]
+  );
+  ```
+</Accordion>
+
+<Accordion title="Zotero.DB.valueQueryAsync(sql, params)">
+  Executes a `SELECT` that returns a single scalar value (the first column of the first row). Returns `false` if no row is found.
+
+  ```javascript
+  // Get the integer count of items in a library
+  let count = await Zotero.DB.valueQueryAsync(
+    "SELECT COUNT(*) FROM items WHERE libraryID=?",
+    [libraryID]
+  );
+  Zotero.debug('Item count: ' + count);
+
+  // Get a single field value
+  let title = await Zotero.DB.valueQueryAsync(
+    "SELECT value FROM itemData "
+    + "JOIN itemDataValues USING (valueID) "
+    + "JOIN fields USING (fieldID) "
+    + "WHERE itemID=? AND fieldName='title'",
+    [itemID]
+  );
+  ```
+</Accordion>
+
+<Accordion title="Zotero.DB.rowQueryAsync(sql, params)">
+  Returns the first matching row as a plain object with named properties, or `false` if no row is found. Useful when you need multiple columns from a single record.
+
+  ```javascript
+  let row = await Zotero.DB.rowQueryAsync(
+    "SELECT itemID, key, dateAdded FROM items WHERE libraryID=? AND key=?",
+    [libraryID, itemKey]
+  );
+  if (row) {
+    Zotero.debug('ID=' + row.itemID + ', added=' + row.dateAdded);
+  }
+  ```
+</Accordion>
+
+<Accordion title="Zotero.DB.columnQueryAsync(sql, params)">
+  Returns an array containing the value of the first column from every matching row. Ideal for building lists of IDs or keys.
+
+  ```javascript
+  // Get all item IDs in a specific collection
+  let itemIDs = await Zotero.DB.columnQueryAsync(
+    "SELECT itemID FROM collectionItems WHERE collectionID=?",
+    [collectionID]
+  );
+  // itemIDs = [12, 34, 56, ...]
+
+  // Get all library IDs the user has
+  let libraryIDs = await Zotero.DB.columnQueryAsync(
+    "SELECT libraryID FROM libraries"
+  );
+  ```
+</Accordion>
+
+## Transactions
+
+All writes to Zotero's database should happen inside a transaction. `Zotero.DB.executeTransaction()` accepts an async callback, opens a transaction before calling it, and commits on success or rolls back on any thrown error.
+
+```javascript
+await Zotero.DB.executeTransaction(async function () {
+  // All statements inside here run in a single atomic transaction
+  let itemID = await Zotero.DB.valueQueryAsync(
+    "SELECT itemID FROM items WHERE key=?",
+    ['ABCD1234']
+  );
+
+  await Zotero.DB.queryAsync(
+    "UPDATE items SET version=? WHERE itemID=?",
+    [42, itemID]
+  );
+
+  await Zotero.DB.queryAsync(
+    "UPDATE itemData SET valueID=? WHERE itemID=? AND fieldID=?",
+    [newValueID, itemID, fieldID]
+  );
+});
+```
+
+### Nested Transactions
+
+`executeTransaction()` supports nesting: if a transaction is already open, the inner call participates in it rather than opening a new one. The overall transaction commits only when the outermost callback completes. If any inner or outer block throws, the entire transaction is rolled back.
+
+```javascript
+// Outer transaction
+await Zotero.DB.executeTransaction(async function () {
+  await doSomeWrites();
+
+  // This nested call reuses the outer transaction
+  await Zotero.DB.executeTransaction(async function () {
+    await doMoreWrites();
+  });
+
+  // All writes committed together here
+});
+```
+
+### Transaction Callbacks
+
+You can register callbacks that fire on commit or rollback of the current transaction. This is useful for invalidating caches or notifying other components only after a successful write.
+
+```javascript
+await Zotero.DB.executeTransaction(async function () {
+  await Zotero.DB.queryAsync("INSERT INTO ...", params);
+
+  // Only called if this transaction commits successfully
+  Zotero.DB.addCurrentCallback('commit', () => {
+    myCache.invalidate();
+  });
+
+  // Only called if the transaction is rolled back
+  Zotero.DB.addCurrentCallback('rollback', () => {
+    Zotero.debug('Transaction was rolled back');
+  });
+});
+```
+
+## When to Use Transactions vs Individual Queries
+
+<Tabs>
+  <Tab title="Use a Transaction When">
+    - Writing more than one related row (e.g. inserting an item and its fields together)
+    - You need atomicity — either all writes succeed or none do
+    - Updating many rows in a loop (batching in a transaction is dramatically faster than auto-commit per statement)
+    - Inside `Zotero.Attachments.importFromFile()` or any code path that calls `item.save()` internally
+
+    ```javascript
+    // Batch-insert 500 tags efficiently in a single transaction
+    await Zotero.DB.executeTransaction(async function () {
+      for (let tag of tagsArray) {
+        await Zotero.DB.queryAsync(
+          "INSERT OR IGNORE INTO tags (name) VALUES (?)",
+          [tag]
+        );
+      }
+    });
+    ```
+  </Tab>
+  <Tab title="Individual Queries Are Fine When">
+    - Running a read-only `SELECT` (reads do not require a transaction)
+    - Performing a single isolated write that is not related to other pending writes
+    - Checking existence or fetching a single value for a decision
+
+    ```javascript
+    // Simple read — no transaction needed
+    let exists = await Zotero.DB.valueQueryAsync(
+      "SELECT COUNT(*) FROM collections WHERE name=? AND libraryID=?",
+      [name, libraryID]
+    );
+    ```
+  </Tab>
+</Tabs>
+
+## Prefer the Data Model Over Raw SQL
+
+`Zotero.DB` gives direct access to every table, but Zotero's data is highly normalised and its ORM-like data model handles that complexity for you. Prefer data-model calls whenever possible.
+
+<CodeGroup>
+  ```javascript Preferred (Data Model)
+  // Fetch an item and read a field — no SQL needed
+  let item = await Zotero.Items.getAsync(itemID);
+  let title = item.getField('title');
+  let creators = item.getCreators();
+
+  // Modify and save — triggers cache invalidation and Notifier events
+  item.setField('title', 'Updated Title');
+  await item.saveTx();
+  ```
+
+  ```javascript Avoid (Raw SQL for data-model objects)
+  // Don't write raw SQL for structured bibliographic data
+  let title = await Zotero.DB.valueQueryAsync(
+    "SELECT value FROM itemData "
+    + "JOIN itemDataValues USING (valueID) "
+    + "JOIN fields USING (fieldID) "
+    + "WHERE itemID=? AND fieldName='title'",
+    [itemID]
+  );
+
+  // Bypasses cache, Notifier, change-tracking, and version bumping
+  await Zotero.DB.queryAsync(
+    "UPDATE itemDataValues SET value=? WHERE valueID=...",
+    ['Updated Title']
+  );
+  ```
+</CodeGroup>
+
+<Warning>
+  Writing directly to data-model tables (e.g. `items`, `itemData`, `itemDataValues`, `creators`) bypasses the object cache, skips Notifier events, and leaves sync version numbers stale. Always use `item.saveTx()` and related methods for bibliographic data.
+</Warning>
+
+Raw SQL is appropriate for:
+- Reading aggregate statistics or summaries not exposed by the data model
+- Schema migration scripts (run during startup by `Zotero.Schema`)
+- Plugin-owned tables that have no corresponding data-model class
+- Debugging and developer tooling
+
+## Parameter Safety
+
+`Zotero.DB` enforces correct parameter usage at call time:
+
+- Passing `boolean` values throws immediately (SQLite has no boolean type — use `0`/`1`)
+- Passing `undefined` throws immediately
+- Passing `null` for a `=?` placeholder rewrites the SQL to `IS NULL` (for `SELECT`) or `=NULL` (for writes) automatically
+- The number of `?` placeholders must match the number of supplied parameters exactly
+
+```javascript
+// Correct — use 0/1, not true/false
+await Zotero.DB.queryAsync(
+  "UPDATE items SET synced=? WHERE itemID=?",
+  [1, itemID]  // not [true, itemID]
+);
+
+// Null is handled automatically for equality checks
+let row = await Zotero.DB.rowQueryAsync(
+  "SELECT * FROM itemNotes WHERE parentItemID=?",
+  [null]  // becomes: parentItemID IS NULL
+);
+```
+
+## Integrity Checks
+
+Zotero's schema module (`Zotero.Schema`) runs `PRAGMA integrity_check` on startup. If the database image is found to be malformed (detected via `DB_CORRUPTION_STRINGS`), Zotero sets `_dbIsCorrupt = true`, which triggers a recovery dialog on next launch. The daily backup (`zotero.sqlite.bak`) is used as the restoration source.
+
+<Note>
+  Never access `zotero.sqlite` with an external tool while Zotero is running. The exclusive lock prevents most concurrent access, but forceful external writes can corrupt the WAL journal.
+</Note>

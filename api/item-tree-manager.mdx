@@ -1,0 +1,214 @@
+---
+title: "ItemTreeManager — Zotero Custom Column Registration API"
+sidebarTitle: "Item Tree Manager"
+description: "Add custom sortable columns to Zotero's item tree. Supply data providers and cell renderers, control column visibility, and persist state between sessions."
+---
+
+`Zotero.ItemTreeManager` allows plugins to insert new columns into the Zotero item list — the spreadsheet-like table that shows your library. Columns can display any string value derived from an item, use a fully custom cell renderer, be restricted to specific tree instances, and have their width and sort direction persisted across Zotero restarts.
+
+The registered `dataKey` is namespaced with your `pluginID`, so the value returned by `registerColumn` differs from the one you supply. Always use the return value when calling `unregisterColumn`.
+
+<Note>
+  Columns registered with `Zotero.ItemTreeManager` are automatically removed when the owning plugin is disabled or uninstalled. You do not need to call `unregisterColumn` in a routine shutdown hook.
+</Note>
+
+---
+
+## registerColumn(option)
+
+Registers a single custom column. The column appears in the column picker and — by default — is enabled in the main item tree.
+
+<ParamField path="option" type="object" required>
+  Column configuration object.
+
+  <Expandable title="option properties">
+    <ParamField path="dataKey" type="string" required>
+      Unique identifier for this column. Used internally to retrieve cell data. Must not match any built-in column `dataKey`. The value is prefixed with `pluginID` in the registered key.
+    </ParamField>
+    <ParamField path="label" type="string" required>
+      Column header label. Can be a plain string or a Fluent message ID.
+    </ParamField>
+    <ParamField path="pluginID" type="string" required>
+      Your add-on's ID (e.g. `"my-plugin@example.com"`). Used to auto-remove the column on shutdown.
+    </ParamField>
+    <ParamField path="enabledTreeIDs" type="string[]">
+      Array of tree instance IDs in which the column should appear. Use `["*"]` to enable in all trees. Defaults to `["main"]` (the primary library tree).
+    </ParamField>
+    <ParamField path="defaultIn" type="string[]">
+      **Deprecated.** Use `enabledTreeIDs` instead. Emits a warning when used.
+    </ParamField>
+    <ParamField path="disableIn" type="string[]">
+      **Deprecated.** Use `enabledTreeIDs` instead. Emits a warning when used.
+    </ParamField>
+    <ParamField path="sortReverse" type="boolean">
+      When `true`, clicking the column header sorts in ascending (rather than descending) order first. Defaults to `false`.
+    </ParamField>
+    <ParamField path="flex" type="number">
+      Proportional width when the column is first added to the tree. Defaults to `1`.
+    </ParamField>
+    <ParamField path="width" type="string">
+      Fixed pixel width (e.g. `"100"`). Overrides `flex` when set.
+    </ParamField>
+    <ParamField path="fixedWidth" type="boolean">
+      When `true`, the user cannot resize the column. Defaults to `false`.
+    </ParamField>
+    <ParamField path="staticWidth" type="boolean">
+      When `true`, the column does not proportionally grow or shrink when the tree is resized. Defaults to `false`.
+    </ParamField>
+    <ParamField path="noPadding" type="boolean">
+      Set to `true` for columns whose stylesheet removes the default cell padding.
+    </ParamField>
+    <ParamField path="minWidth" type="number">
+      Minimum column width in pixels when resizing. Overrides the default of 20 px.
+    </ParamField>
+    <ParamField path="iconLabel" type="object">
+      React component or descriptor to use as the column header instead of a text label.
+    </ParamField>
+    <ParamField path="iconPath" type="string">
+      Path to an icon shown in the column header. Overrides `iconLabel`.
+    </ParamField>
+    <ParamField path="htmlLabel" type="string | ReactComponent">
+      HTML string or React component used as the column header. Overrides both `label` and `iconPath`.
+    </ParamField>
+    <ParamField path="showInColumnPicker" type="boolean">
+      Whether the column appears in the column-picker dropdown. Defaults to `true`.
+    </ParamField>
+    <ParamField path="columnPickerSubMenu" type="boolean">
+      When `true`, the column is listed under the **More Columns** submenu in the column picker rather than at the top level. Defaults to `false`.
+    </ParamField>
+    <ParamField path="dataProvider" type="function(item: Zotero.Item, dataKey: string): string">
+      Called for each visible row to produce the cell's text content. Return an empty string when the column has no value for the given item. Errors are caught and the empty string is returned as a fallback.
+    </ParamField>
+    <ParamField path="renderCell" type="function(index, data, column, isFirstColumn, doc): HTMLElement">
+      Custom cell renderer. Receives the row index, the string produced by `dataProvider`, the full column options object, a boolean indicating whether this is the first (title) column, and the tree's owner document. Return an `HTMLElement` to use as the cell. Errors are caught and the cell falls back to the default renderer.
+    </ParamField>
+    <ParamField path="zoteroPersist" type="string[]">
+      Column properties to persist between Zotero restarts, e.g. `["width", "hidden", "sortDirection"]`.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ResponseField name="returns" type="string | false">
+  The namespaced `dataKey` of the registered column on success (e.g. `"my-plugin\\40example\\.com-rtitle"`). Returns `false` if validation fails or if the key conflicts with a built-in column.
+</ResponseField>
+
+---
+
+## unregisterColumn(dataKey)
+
+Removes a previously registered column from all item trees.
+
+<ParamField path="dataKey" type="string" required>
+  The value returned by `registerColumn()`.
+</ParamField>
+
+<ResponseField name="returns" type="boolean">
+  `true` if the column was found and removed; `false` otherwise.
+</ResponseField>
+
+---
+
+## refreshColumns()
+
+Forces all open item trees to re-read the registered column list. Call this after making changes that are not automatically propagated.
+
+---
+
+## Deprecated methods
+
+<Warning>
+  The following methods are deprecated and will be removed in a future release. Migrate to `registerColumn` / `unregisterColumn`.
+</Warning>
+
+**`registerColumns(options)`** — Accepts a single option object or an array and maps each to `registerColumn`. Returns an array of registered keys.
+
+**`unregisterColumns(dataKeys)`** — Accepts a single key or an array and maps each to `unregisterColumn`. Returns an array of boolean results.
+
+---
+
+## Complete example
+
+### Minimal column
+
+```javascript
+// Displays each item's title in reverse order
+const registeredKey = Zotero.ItemTreeManager.registerColumn({
+  dataKey: "rtitle",
+  label: "Reversed Title",
+  pluginID: "my-plugin@example.com",
+  dataProvider: (item, dataKey) => {
+    return item.getField("title").split("").reverse().join("");
+  },
+});
+
+if (registeredKey === false) {
+  Zotero.logError("Failed to register Reversed Title column.");
+}
+```
+
+### Full-featured column
+
+```javascript
+const registeredKey = Zotero.ItemTreeManager.registerColumn({
+  dataKey: "rtitle",
+  label: "Reversed Title",
+  pluginID: "my-plugin@example.com",
+
+  // Only show in the main library tree
+  enabledTreeIDs: ["main"],
+
+  // Layout
+  sortReverse: false,
+  flex: 0,
+  width: "120",
+  fixedWidth: false,
+  staticWidth: true,
+  minWidth: 60,
+
+  // Header appearance
+  iconPath: "chrome://my-plugin/content/icon16.svg",
+  htmlLabel: '<span style="color: var(--accent-blue);">Rev. Title</span>',
+
+  // Column picker
+  showInColumnPicker: true,
+  columnPickerSubMenu: true,
+
+  // Persist width and sort direction across restarts
+  zoteroPersist: ["width", "hidden", "sortDirection"],
+
+  // Data
+  dataProvider: (item, dataKey) => {
+    const title = item.getField("title");
+    return title ? title.split("").reverse().join("") : "";
+  },
+
+  // Custom cell renderer
+  renderCell: (index, data, column, isFirstColumn, doc) => {
+    const cell = doc.createElement("span");
+    cell.className = `cell ${column.className}`;
+    cell.style.color = "var(--accent-red)";
+    cell.textContent = data;
+    return cell;
+  },
+});
+
+// Unregister when the plugin shuts down (or to force a reset)
+if (registeredKey) {
+  Zotero.ItemTreeManager.unregisterColumn(registeredKey);
+}
+```
+
+### Enabling a column in all trees
+
+```javascript
+Zotero.ItemTreeManager.registerColumn({
+  dataKey: "word-count",
+  label: "Word Count",
+  pluginID: "word-counter@example.com",
+  enabledTreeIDs: ["*"], // main tree, feed tree, and any future trees
+  dataProvider: (item) => {
+    const abstract = item.getField("abstractNote") || "";
+    return String(abstract.split(/\s+/).filter(Boolean).length);
+  },
+});
+```

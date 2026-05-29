@@ -1,0 +1,173 @@
+---
+title: "Zotero Local API: REST Access on localhost:23119"
+sidebarTitle: "Overview"
+description: "A local REST API mirroring the Zotero web API v3 — no authentication, no rate limits, and no network round-trips required."
+---
+
+The Zotero Local API is a fully local HTTP server that implements a significant subset of the [Zotero web API (v3)](https://www.zotero.org/support/dev/web_api/v3/basics) directly inside the running Zotero desktop application. Instead of sending requests over the internet to `api.zotero.org`, your code sends requests to `http://localhost:23119/api/`, and Zotero answers from its in-memory database — making it dramatically faster and removing any dependency on network connectivity, authentication tokens, or rate limits.
+
+## Enabling the Local API
+
+The local API is disabled by default. You must turn it on before any `/api/` request will succeed; without it enabled, the server responds with `403 Forbidden`.
+
+<Steps>
+  <Step title="Open Zotero Preferences">
+    Launch Zotero and navigate to **Edit → Preferences** (Windows/Linux) or **Zotero → Settings** (macOS).
+  </Step>
+  <Step title="Enable the HTTP server">
+    In the **Advanced** tab, open **Config Editor** and search for `httpServer.localAPI.enabled`. Double-click the preference to toggle it to `true`.
+  </Step>
+  <Step title="Verify with curl">
+    Send a quick request to confirm the server is responding:
+    ```bash
+    curl -s -I http://localhost:23119/api/
+    ```
+    Look for `Zotero-API-Version: 3` in the response headers.
+  </Step>
+</Steps>
+
+<Note>
+  The preference key is `extensions.zotero.httpServer.localAPI.enabled`. You can also set it programmatically from within Zotero using `Zotero.Prefs.set('httpServer.localAPI.enabled', true)`.
+</Note>
+
+## API Version
+
+The local API supports **only version 3** — the same major version as the current Zotero web API. Only one API version will ever be active at a time. You can specify the version in two ways:
+
+<Tabs>
+  <Tab title="Header">
+    ```bash
+    curl http://localhost:23119/api/users/0/items \
+      -H "Zotero-API-Version: 3"
+    ```
+  </Tab>
+  <Tab title="Query Parameter">
+    ```bash
+    curl "http://localhost:23119/api/users/0/items?v=3"
+    ```
+  </Tab>
+</Tabs>
+
+If you omit the version, it defaults to `3`. Requests that specify any version other than `3` against a resource endpoint will receive a `501 Not Implemented` response. The root endpoint `/api/` is the only path that accepts any version value — use it to read the `Zotero-API-Version` response header and conditionally branch your client code before Zotero ever ships a new version.
+
+```bash
+curl -si http://localhost:23119/api/ | grep Zotero-API-Version
+# Zotero-API-Version: 3
+```
+
+## Base URL and User ID
+
+All data endpoints live under `/api/` and follow the same URL structure as `api.zotero.org`:
+
+```
+http://localhost:23119/api/users/{userID}/items
+http://localhost:23119/api/users/{userID}/collections
+http://localhost:23119/api/groups/{groupID}/items
+```
+
+For `{userID}` you may use either:
+
+- **`0`** — a special alias that always refers to the locally logged-in user, even if you don't know their numeric Zotero user ID.
+- The user's actual numeric Zotero user ID (visible at [zotero.org/settings/keys](https://www.zotero.org/settings/keys)).
+
+Requests for any other user ID are rejected with `400 Bad Request`.
+
+## No Authentication Required
+
+The local API runs exclusively on `127.0.0.1` and is never exposed to external networks. There are no API keys, no OAuth flows, and no `Zotero-API-Key` header to include. Simply send your request to localhost and Zotero will answer.
+
+<Warning>
+  Because there is no authentication, any process running locally under the same user account can read your entire Zotero library through this API. Do not expose port 23119 to non-localhost interfaces.
+</Warning>
+
+## Differences from the Web API
+
+The local API intentionally mirrors the web API's specification, but there are important differences you should account for:
+
+<CardGroup cols={2}>
+  <Card title="Read-only" icon="lock">
+    Write access (creating, updating, or deleting items) is not yet supported. All endpoints are GET-only.
+  </Card>
+  <Card title="Version 3 only" icon="code-branch">
+    Unlike the web API, which may support multiple versions simultaneously, the local API will always support exactly one version at a time.
+  </Card>
+  <Card title="No Atom output" icon="rss">
+    The `format=atom` query parameter is not supported. Requests using it receive a `501 Not Implemented` response.
+  </Card>
+  <Card title="Localized type/field names" icon="language">
+    Item type and field endpoints return names localized to the user's Zotero locale. The `locale` query parameter is not supported. The single exception is `/api/creatorFields`, which always returns English names.
+  </Card>
+  <Card title="Local user data only" icon="user">
+    You can access data for the logged-in user and any groups they are a member of. Data for other users is unavailable.
+  </Card>
+  <Card title="Search execution" icon="magnifying-glass">
+    The `/searches/:searchKey/items` endpoint actually executes saved searches and returns matching items — something the web API does not support.
+  </Card>
+</CardGroup>
+
+## Benefits
+
+<CardGroup cols={3}>
+  <Card title="No rate limits" icon="gauge-high">
+    The web API caps requests per interval; the local API has no such restrictions.
+  </Card>
+  <Card title="No pagination limit" icon="list">
+    The web API defaults to 25 results and caps at 100 per request. The local API returns all results by default — you can still paginate with `start` and `limit` if you want.
+  </Card>
+  <Card title="Extremely fast" icon="bolt">
+    No TLS handshake, no DNS lookup, no server round-trip — responses come straight from Zotero's in-memory data store in milliseconds.
+  </Card>
+</CardGroup>
+
+## Quick Example
+
+Fetch all items from your library as CSL-JSON:
+
+```bash
+curl -s \
+  -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/items?format=csljson" \
+  | python3 -m json.tool | head -40
+```
+
+Fetch a specific item by key:
+
+```bash
+curl -s \
+  -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/items/ABCD1234" \
+  | python3 -m json.tool
+```
+
+Export your entire library as BibTeX:
+
+```bash
+curl -s \
+  -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/items?format=bibtex" \
+  > my-library.bib
+```
+
+## Response Headers
+
+Every response from the local API includes these standard headers:
+
+<ResponseField name="Zotero-API-Version" type="integer">
+  The API version in use, currently always `3`.
+</ResponseField>
+
+<ResponseField name="Zotero-Schema-Version" type="integer">
+  The version of the Zotero global schema used to interpret item types and fields.
+</ResponseField>
+
+<ResponseField name="Total-Results" type="integer">
+  Present on list responses. The total number of results before `start`/`limit` pagination is applied.
+</ResponseField>
+
+<ResponseField name="Last-Modified-Version" type="integer">
+  The library version at the time of the response. Use this with the `since` parameter or `If-Modified-Since-Version` request header for incremental sync.
+</ResponseField>
+
+<ResponseField name="Link" type="string">
+  Pagination links (`first`, `prev`, `next`, `last`) plus an `alternate` link pointing to the equivalent resource on `zotero.org` when the user is logged in.
+</ResponseField>

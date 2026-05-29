@@ -1,0 +1,233 @@
+---
+title: "Writing a Zotero Plugin Bootstrap File"
+sidebarTitle: "Bootstrap"
+description: "A complete reference for bootstrap.js — the required entry point for every Zotero plugin — covering lifecycle functions, the data object, REASONS constants, and default prefs."
+---
+
+Every Zotero plugin must contain a file named `bootstrap.js` at the root of its XPI archive. Zotero loads this file into a sandboxed JavaScript scope and calls specific functions on it in response to install, enable, disable, uninstall, and window-open events. This page documents every exported function, the arguments they receive, and how to structure a working plugin.
+
+## How Zotero loads bootstrap.js
+
+When a plugin is activated, Zotero creates a sandbox (`Cu.Sandbox`) scoped to the system principal and loads `bootstrap.js` into it using `Services.scriptloader.loadSubScriptWithOptions`. The sandbox is populated with a set of globals automatically — your code does not need to import or declare them:
+
+- **`Zotero`** — the full Zotero namespace
+- **`ChromeUtils`**, **`Services`**, **`IOUtils`**, **`PathUtils`** — Mozilla platform APIs
+- **`Localization`**, **`XMLSerializer`**, **`ChromeWorker`**, **`Worker`** — web/Mozilla APIs
+- **`setTimeout`**, **`clearTimeout`**, **`setInterval`**, **`clearInterval`**, **`requestIdleCallback`**, **`cancelIdleCallback`** — timer APIs
+- **`atob`**, **`btoa`**, **`Blob`**, **`crypto`**, **`CSS`**, **`DOMParser`**, **`fetch`**, **`File`**, **`FileReader`**, **`TextDecoder`**, **`TextEncoder`**, **`URL`**, **`URLSearchParams`**, **`XMLHttpRequest`** — web platform APIs
+- All `REASONS` constants (see below) injected as bare names, e.g. `APP_STARTUP`, `ADDON_INSTALL`, etc.
+
+<Note>
+  `ChromeUtils.import()` has been removed from recent Firefox/Zotero versions. Use `ChromeUtils.importESModule()` instead. Zotero ships a shim that will warn you in the console if you call the old method.
+</Note>
+
+## Lifecycle functions
+
+### startup(data, reason)
+
+Called when the plugin is activated. This is the primary setup hook — register item pane sections, tree columns, menus, and any other plugin state here.
+
+```javascript
+function startup(data, reason) {
+  // data contains id, version, rootURI, resourceURI
+  // reason is one of the REASONS constants
+  Zotero.ItemTreeManager.registerColumn({
+    dataKey: 'myColumn',
+    label: 'My Column',
+    pluginID: data.id,
+    dataProvider: (item, dataKey) => item.getField('title').length.toString(),
+  });
+}
+```
+
+**The `data` object:**
+
+<ParamField path="data.id" type="string" required>
+  The extension ID as declared in `manifest.json`, e.g. `my-plugin@example.com`.
+</ParamField>
+
+<ParamField path="data.version" type="string" required>
+  The extension version string, e.g. `1.0.0`.
+</ParamField>
+
+<ParamField path="data.rootURI" type="string" required>
+  The absolute URI to the plugin root, ending with a `/`. Use this to construct URIs to bundled resources, e.g. `data.rootURI + 'content/overlay.xhtml'`.
+</ParamField>
+
+<ParamField path="data.resourceURI" type="nsIURI" required>
+  The `nsIURI` form of the root. `rootURI` is the `.spec` string of this object. Most plugins only need `rootURI`.
+</ParamField>
+
+<ParamField path="data.reason" type="number" required>
+  The reason the method is being called — same value as the `reason` parameter. Included in `data` for convenience.
+</ParamField>
+
+---
+
+### shutdown(data, reason)
+
+Called when the plugin is disabled, uninstalled, or when Zotero is closing. Release resources, remove notifier observers, and clean up anything that would not be garbage-collected automatically.
+
+```javascript
+function shutdown(data, reason) {
+  if (reason === ADDON_UNINSTALL || reason === ADDON_DISABLE) {
+    // Explicitly clean up if needed
+  }
+  // Registered columns/sections/menus are removed automatically
+}
+```
+
+<Tip>
+  You do not need to call `unregisterColumn`, `unregisterSection`, or `unregisterMenu` in `shutdown`. Zotero removes all registrations for a plugin automatically when it shuts down, via the plugin shutdown observer in each manager.
+</Tip>
+
+---
+
+### onMainWindowLoad({ window })
+
+Called each time a Zotero main window (`chrome://zotero/content/zoteroPane.xhtml`) finishes loading. The argument is an object with a single `window` property — the DOM `Window` of the newly opened pane.
+
+```javascript
+function onMainWindowLoad({ window }) {
+  let doc = window.document;
+  // Manipulate main window DOM here
+}
+```
+
+---
+
+### onMainWindowUnload({ window })
+
+Called when a main window is about to close. Mirrors `onMainWindowLoad` — clean up any per-window state you created there.
+
+```javascript
+function onMainWindowUnload({ window }) {
+  // Remove any event listeners added to this window
+}
+```
+
+## REASONS constants
+
+The `reason` argument (and `data.reason`) is one of these numeric constants, which are injected into the bootstrap scope as bare names:
+
+<Accordion title="All REASONS values">
+
+| Name | Value | Description |
+|---|---|---|
+| `APP_STARTUP` | 1 | Zotero is starting; called for all active plugins |
+| `APP_SHUTDOWN` | 2 | Zotero is shutting down |
+| `ADDON_ENABLE` | 3 | The user enabled the plugin in the Add-ons manager |
+| `ADDON_DISABLE` | 4 | The user disabled the plugin |
+| `ADDON_INSTALL` | 5 | The plugin was freshly installed |
+| `ADDON_UNINSTALL` | 6 | The plugin is being removed |
+| `ADDON_UPGRADE` | 7 | A newer version of the plugin was installed |
+| `ADDON_DOWNGRADE` | 8 | An older version of the plugin was installed |
+| `MAIN_WINDOW_LOAD` | 9 | A main window opened |
+| `MAIN_WINDOW_UNLOAD` | 10 | A main window closed |
+
+</Accordion>
+
+## Default preferences with prefs.js
+
+If your plugin needs default preference values, create a `prefs.js` file at the plugin root (alongside `bootstrap.js`). Zotero loads it using a `pref()` helper that accepts boolean, string, and integer values:
+
+```javascript
+// prefs.js
+pref("extensions.my-plugin.enabled", true);
+pref("extensions.my-plugin.maxResults", 50);
+pref("extensions.my-plugin.apiUrl", "https://example.com/api");
+```
+
+<Note>
+  These are _default_ preferences. If the user has set a value, the user's value takes precedence. When the plugin is disabled or removed, defaults set by `prefs.js` are cleared (unless the user has an explicit override).
+</Note>
+
+## manifest.json structure
+
+```json
+{
+  "manifest_version": 2,
+  "name": "My Zotero Plugin",
+  "version": "1.0.0",
+  "description": "A short description of what the plugin does.",
+  "author": "Your Name",
+  "applications": {
+    "gecko": {
+      "id": "my-plugin@example.com",
+      "strict_min_version": "102.0"
+    }
+  },
+  "icons": {
+    "48": "content/icon48.png",
+    "96": "content/icon96.png"
+  }
+}
+```
+
+<Warning>
+  The `id` in `applications.gecko.id` must be globally unique and must match the `pluginID` you pass to all manager registration calls. Use a reverse-domain or email format, e.g. `my-plugin@example.com`.
+</Warning>
+
+## Complete bootstrap.js example
+
+The following example registers a custom item tree column and an item pane section, and loads an ES module for shared logic:
+
+```javascript
+// bootstrap.js
+
+var MyPlugin;
+
+function startup(data, reason) {
+  // Import a shared module from the plugin root
+  MyPlugin = ChromeUtils.importESModule(data.rootURI + 'content/myPlugin.mjs');
+  MyPlugin.init(data);
+
+  // Register a custom column in the items list
+  MyPlugin.columnKey = Zotero.ItemTreeManager.registerColumn({
+    dataKey: 'myWordCount',
+    label: 'Word Count',
+    pluginID: data.id,
+    dataProvider: (item, dataKey) => {
+      let abstract = item.getField('abstractNote') || '';
+      return abstract.trim().split(/\s+/).filter(Boolean).length.toString();
+    },
+  });
+
+  // Register a custom section in the item pane
+  Zotero.ItemPaneManager.registerSection({
+    paneID: 'my-plugin-section',
+    pluginID: data.id,
+    header: {
+      l10nID: 'my-plugin-section-header',
+      icon: data.rootURI + 'content/icon16.svg',
+    },
+    sidenav: {
+      l10nID: 'my-plugin-section-sidenav',
+      icon: data.rootURI + 'content/icon20.svg',
+    },
+    onRender: ({ doc, body, item }) => {
+      body.textContent = '';
+      let p = doc.createElement('p');
+      p.textContent = `Item key: ${item.key}`;
+      body.appendChild(p);
+    },
+  });
+}
+
+function shutdown(data, reason) {
+  MyPlugin?.destroy();
+  MyPlugin = null;
+}
+
+function onMainWindowLoad({ window }) {
+  MyPlugin?.onWindowLoad(window);
+}
+
+function onMainWindowUnload({ window }) {
+  MyPlugin?.onWindowUnload(window);
+}
+```
+
+<Tip>
+  Keep `bootstrap.js` thin. Move business logic into ES modules loaded with `ChromeUtils.importESModule()` so you can benefit from module caching and cleaner separation of concerns.
+</Tip>

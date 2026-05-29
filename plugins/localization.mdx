@@ -1,0 +1,257 @@
+---
+title: "Localizing Zotero Plugins with Fluent .ftl Files"
+sidebarTitle: "Localization"
+description: "Learn how to ship Fluent .ftl locale files with your Zotero plugin, reference strings via data-l10n-id, and use document.l10n for dynamic string updates in JS."
+---
+
+Zotero uses Mozilla's [Fluent](https://projectfluent.org/) localization system for all user-visible strings. Fluent uses `.ftl` (Fluent Translation List) text files, which support natural-language features like pluralization and gender without complex format strings. Plugins participate in the same system by shipping their own `.ftl` files — Zotero merges them into a unified source automatically, so your strings work with standard `data-l10n-id` attributes and the `Localization` API.
+
+<Warning>
+  All new strings must go in `.ftl` files. Do **not** add new strings to legacy `.properties` or `.dtd` files — those formats are deprecated.
+</Warning>
+
+## How plugin localization works
+
+When a plugin is activated, Zotero reads every `.ftl` file from the plugin's `locale/` directory tree, resolves language fallbacks, and merges the content into a single virtual `L10nFileSource` named **`zotero-plugins`**. This source is registered with the browser's `L10nRegistry` under the pre-path:
+
+```
+zotero-plugins:{locale}/
+```
+
+For example, a file at `locale/en-US/my-plugin.ftl` inside your XPI is accessible internally as:
+
+```
+zotero-plugins:en-US/my-plugin.ftl
+```
+
+Because all plugin files share one source, the localization resolver never has to choose between competing per-plugin sources, which avoids resolution ambiguities.
+
+### Language fallback
+
+If a user's Zotero locale is `fr-FR` but your plugin only ships `en-US` strings, Zotero automatically falls back to the `en-US` content for your plugin's strings. The fallback chain is: exact locale → same language (e.g. `fr`) → `en-US` → first available locale in the plugin.
+
+## File layout
+
+Place your `.ftl` files at `locale/{locale}/{filename}.ftl` inside the XPI:
+
+```
+my-plugin.xpi
+├── manifest.json
+├── bootstrap.js
+└── locale/
+    ├── en-US/
+    │   └── my-plugin.ftl       ← required base locale
+    ├── fr-FR/
+    │   └── my-plugin.ftl       ← optional French translation
+    └── zh-CN/
+        └── my-plugin.ftl       ← optional Simplified Chinese translation
+```
+
+<Note>
+  You only need to include locales you have translations for. Zotero handles fallback to your base locale automatically for all other languages.
+</Note>
+
+## .ftl file format
+
+Fluent messages use a simple key = value syntax. Attributes (like `.label` and `.tooltiptext`) are properties on a message that map to specific XUL element attributes.
+
+```fluent
+# my-plugin.ftl  (locale/en-US/my-plugin.ftl)
+
+# Simple string
+my-plugin-section-header =
+    .label = My Plugin
+
+# String with attribute used as tooltip
+my-plugin-section-sidenav =
+    .tooltiptext = My Plugin Panel
+
+# Button tooltip
+my-plugin-copy-key-button =
+    .tooltiptext = Copy Item Key to Clipboard
+
+# String with a variable
+my-plugin-item-count = { $count ->
+    [one]   { $count } item selected
+   *[other] { $count } items selected
+}
+
+# Menu labels
+my-plugin-tools-menu =
+    .label = My Plugin
+
+my-plugin-tools-analyze =
+    .label = Analyze Selected Items…
+
+my-plugin-tools-settings =
+    .label = My Plugin Settings…
+```
+
+Key naming conventions:
+- Use your plugin's ID prefix to avoid collisions with other plugins and Zotero's own strings
+- Use hyphens as separators (kebab-case)
+- Group related messages with a common prefix (e.g. `my-plugin-section-*`)
+
+## Referencing strings in XUL/XHTML
+
+In any XUL or XHTML file loaded by your plugin, reference Fluent messages with the `data-l10n-id` attribute. The browser's Fluent integration automatically resolves and applies the message's attributes:
+
+```xml
+<!-- Set the label attribute from a Fluent message -->
+<label data-l10n-id="my-plugin-section-header"/>
+
+<!-- Set tooltiptext from a message attribute -->
+<toolbarbutton data-l10n-id="my-plugin-section-sidenav"/>
+
+<!-- Pass dynamic variables with data-l10n-args -->
+<description
+  data-l10n-id="my-plugin-item-count"
+  data-l10n-args='{"count": 3}'/>
+```
+
+For the `data-l10n-id` / `data-l10n-args` pair to work in a window that doesn't already load your `.ftl`, you may need to inject it first:
+
+```javascript
+// In onMainWindowLoad, link your FTL file for this window
+window.MozXULElement.insertFTLIfNeeded('my-plugin.ftl');
+```
+
+## Updating strings from JavaScript
+
+Use `document.l10n.setAttributes()` to change the Fluent message ID or arguments on an element dynamically:
+
+```javascript
+// Set a static message
+document.l10n.setAttributes(element, 'my-plugin-section-header');
+
+// Set a message with variables
+document.l10n.setAttributes(element, 'my-plugin-item-count', { count: items.length });
+```
+
+For immediate string resolution (e.g. when you need the value in a variable), use `document.l10n.formatValue()`:
+
+```javascript
+let label = await document.l10n.formatValue('my-plugin-tools-analyze');
+// label === "Analyze Selected Items…"
+```
+
+## Legacy Zotero.getString()
+
+The older `Zotero.getString()` API reads from `.properties` files and is still available for backward compatibility with existing code. Do not use it for new strings:
+
+```javascript
+// Legacy — reads from a .properties file. Do not use for new code.
+let str = Zotero.getString('general.error');
+```
+
+All new strings should use Fluent `.ftl` files and `document.l10n`.
+
+## Using Fluent strings in the plugin API
+
+When registering item pane sections, sidenav buttons, and menu items, pass the Fluent message ID as the `l10nID` option — Zotero resolves it internally:
+
+```javascript
+Zotero.ItemPaneManager.registerSection({
+  paneID: 'my-section',
+  pluginID: 'my-plugin@example.com',
+  header: {
+    l10nID: 'my-plugin-section-header',  // .label attribute of this message
+    icon: rootURI + 'content/icon16.svg',
+  },
+  sidenav: {
+    l10nID: 'my-plugin-section-sidenav', // .tooltiptext attribute
+    icon: rootURI + 'content/icon20.svg',
+  },
+  // ...
+});
+```
+
+```javascript
+Zotero.MenuManager.registerMenu({
+  menuID: 'my-menu',
+  pluginID: 'my-plugin@example.com',
+  target: 'main/menubar/tools',
+  menus: [
+    {
+      menuType: 'menuitem',
+      l10nID: 'my-plugin-tools-analyze', // .label attribute
+      onCommand: handler,
+    },
+  ],
+});
+```
+
+## Example: complete plugin .ftl file
+
+```fluent
+# locale/en-US/my-plugin.ftl
+
+## Item pane section
+my-plugin-section-header =
+    .label = My Analysis
+
+my-plugin-section-sidenav =
+    .tooltiptext = My Analysis Panel
+
+my-plugin-refresh-button =
+    .tooltiptext = Refresh Analysis
+
+## Item tree column
+my-plugin-word-count-column = Word Count
+
+## Tools menu
+my-plugin-tools-menu =
+    .label = My Plugin
+
+my-plugin-tools-analyze =
+    .label = Analyze Selected Items…
+
+my-plugin-tools-settings =
+    .label = My Plugin Settings…
+
+## Context menu
+my-plugin-send-to-service =
+    .label = Send to My Service
+
+## Messages with variables
+my-plugin-analyzing = Analyzing { $count ->
+    [one]   { $count } item…
+   *[other] { $count } items…
+}
+
+my-plugin-done = Analysis complete — { $count ->
+    [one]   { $count } result found.
+   *[other] { $count } results found.
+}
+```
+
+And the corresponding French translation at `locale/fr-FR/my-plugin.ftl`:
+
+```fluent
+# locale/fr-FR/my-plugin.ftl
+
+my-plugin-section-header =
+    .label = Mon Analyse
+
+my-plugin-section-sidenav =
+    .tooltiptext = Panneau Mon Analyse
+
+my-plugin-refresh-button =
+    .tooltiptext = Actualiser l'Analyse
+
+my-plugin-tools-menu =
+    .label = Mon Plugin
+
+my-plugin-tools-analyze =
+    .label = Analyser les Éléments Sélectionnés…
+
+my-plugin-tools-settings =
+    .label = Paramètres de Mon Plugin…
+
+my-plugin-send-to-service =
+    .label = Envoyer à Mon Service
+```
+
+<Tip>
+  You don't need to translate every message in every locale file. If a message is missing from a locale, Zotero falls back to your base `en-US` content automatically.
+</Tip>

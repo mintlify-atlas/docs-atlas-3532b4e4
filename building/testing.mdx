@@ -1,0 +1,218 @@
+---
+title: "Testing Zotero: Mocha, Chai, Sinon, and runtests.sh"
+sidebarTitle: "Testing"
+description: "Run and write Zotero tests with Mocha, Chai, and Sinon inside a live application instance using test/runtests.sh and its full set of flags."
+---
+
+Zotero's test suite is unlike most Node.js test setups: tests do not run in a bare Node.js process. Instead, `test/runtests.sh` launches a real Zotero application instance, loads the test files into it, and executes them inside the actual Mozilla runtime environment. This gives tests access to the full `Zotero` global namespace, XPCOM APIs, SQLite, and all other platform services, producing results that accurately reflect production behaviour.
+
+## Test Infrastructure
+
+The suite is built on three complementary libraries:
+
+- **[Mocha](https://mochajs.org/)** — Test runner. Provides `describe()`, `it()`, `before()`, `beforeEach()`, `after()`, `afterEach()`.
+- **[Chai](https://www.chaijs.com/)** (assert style) — Assertion library. All assertions use the `assert.*` form, not `expect()` or `should`.
+- **[Sinon](https://sinonjs.org/)** — Test doubles. Provides spies, stubs, and mocks for isolating units under test.
+
+Mocha and Chai are present in `test/resource/chai/` and `test/resource/mocha/` (compiled into `build/` by the build system). Sinon is bundled via Browserify to `test/resource/sinon.js` so it works inside the XUL runtime.
+
+## Test File Conventions
+
+Test files live in `test/tests/` and follow the naming pattern `<module>Test.js`. For example:
+
+| Module | Test file |
+|---|---|
+| `item` | `test/tests/itemTest.js` |
+| `collection` | `test/tests/collectionTest.js` |
+| `sync` | `test/tests/syncTest.js` |
+
+Shared test helpers and utilities are in `test/content/support.js`. This file is loaded automatically and provides setup/teardown helpers, database utilities, and factory functions for creating test data.
+
+## Running Tests with `test/runtests.sh`
+
+The test runner script accepts test names as positional arguments (without the `Test` suffix and without the `.js` extension), plus a rich set of option flags.
+
+<Note>
+  The test runner automatically triggers `npm run build` if the watch process is not already running, so you do not need to manually build before running tests.
+</Note>
+
+### Basic Usage
+
+<CodeGroup>
+```bash Run all tests
+test/runtests.sh
+```
+
+```bash Run one test file
+test/runtests.sh item
+```
+
+```bash Run multiple test files
+test/runtests.sh item collections search
+```
+
+```bash Run tests matching a pattern
+test/runtests.sh -g "should save item"
+```
+</CodeGroup>
+
+<Warning>
+  Always pass flags **before** test names. For example: `test/runtests.sh -f item`, not `test/runtests.sh item -f`.
+</Warning>
+
+### All Flags
+
+<AccordionGroup>
+  <Accordion title="-f — Stop on first failure (recommended)">
+    Stops the test run immediately after the first failing test. This is strongly recommended for almost every run because a single test failure can corrupt shared state and cause all subsequent tests to fail with misleading errors.
+
+    ```bash
+    test/runtests.sh -f item
+    ```
+  </Accordion>
+
+  <Accordion title="-g — Grep: run only matching tests">
+    Filters tests by a string pattern matched against the full test title (suite name + test name). Accepts a plain string or a regex.
+
+    ```bash
+    test/runtests.sh -g "should merge items"
+    ```
+  </Accordion>
+
+  <Accordion title="-s / -e — Start / end at a test file">
+    `-s` skips all test files that come before the named file in the run order. `-e` skips all test files that come after it. These can be combined to run a range.
+
+    ```bash
+    # Start at the 'collections' test file
+    test/runtests.sh -s collections
+
+    # End at the 'item' test file
+    test/runtests.sh -e item
+
+    # Run only the range from 'item' to 'search'
+    test/runtests.sh -s item -e search
+    ```
+  </Accordion>
+
+  <Accordion title="-c — Open JS console, don't quit">
+    Launches the JavaScript console and keeps the application open after tests finish instead of quitting. Useful for post-run inspection of application state.
+
+    ```bash
+    test/runtests.sh -c item
+    ```
+  </Accordion>
+
+  <Accordion title="-b — Skip translator/style installation">
+    Skips the installation of bundled translators and citation styles at startup. This significantly speeds up launch time when the test being run does not depend on translators or styles.
+
+    ```bash
+    test/runtests.sh -b item
+    ```
+  </Accordion>
+
+  <Accordion title="-d — Debug logging level (1–5)">
+    Enables Zotero's internal debug logging. Accepts a level from 1 (least verbose) to 5 (most verbose). The default level when `-d` is not passed is 3.
+
+    ```bash
+    test/runtests.sh -d 5 item
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Writing a Test
+
+Test files export nothing and attach directly to the Mocha globals available in the test environment. Here is a minimal skeleton:
+
+```js
+"use strict";
+
+describe("Item", function () {
+	var win, doc, zp;
+
+	before(async function () {
+		win = await loadZoteroPane();
+		doc = win.document;
+		zp = win.ZoteroPane;
+	});
+
+	after(function () {
+		win.close();
+	});
+
+	describe("#save()", function () {
+		it("should save a basic item to the database", async function () {
+			let item = new Zotero.Item('journalArticle');
+			item.setField('title', 'Test Article');
+			let id = await item.saveTx();
+
+			assert.typeOf(id, 'number');
+
+			let savedItem = await Zotero.Items.getAsync(id);
+			assert.equal(savedItem.getField('title'), 'Test Article');
+		});
+
+		it("should fail when required fields are missing", async function () {
+			let item = new Zotero.Item('journalArticle');
+			// no title -- should still save (title is not required)
+			let id = await item.saveTx();
+			assert.ok(id);
+		});
+	});
+});
+```
+
+Key points for the skeleton:
+
+- Use Chai's `assert.*` style — not `expect()` or `should`.
+- All persistence goes through `item.saveTx()`, which wraps the save in a database transaction.
+- Clean up any items created in tests to avoid polluting state for later tests. The `support.js` helper provides utilities for this.
+- Use `let` for variable declarations; `const` only for true scalar constants.
+- Indent with tabs.
+
+## Debugging a Specific Test
+
+When a test is behaving unexpectedly, add `Zotero.Debug.init(1)` at the top of the test body and run with `-d 5` to capture maximum debug output for that test only:
+
+```js
+it("should sync correctly", async function () {
+	Zotero.Debug.init(1); // enable debug capture for this test
+	
+	// ... test body ...
+});
+```
+
+```bash
+test/runtests.sh -d 5 -f sync
+```
+
+This keeps the noise down: only the single test you care about emits at level 5.
+
+## Linting Test Files
+
+Test files are linted with the same ESLint configuration as the rest of the codebase (`eslint.config.mjs`). Lint a test file before submitting:
+
+```bash
+npx eslint test/tests/itemTest.js
+```
+
+<Note>
+  The codebase is not fully linted. Focus only on new or modified lines — do not fix pre-existing lint warnings in files you are not otherwise changing.
+</Note>
+
+## Tips for a Smooth Test Workflow
+
+<Tip>
+  **Always use `-f`.** A single failing test can corrupt shared database or UI state, causing every subsequent test to report a spurious failure. Stopping early with `-f` keeps the signal-to-noise ratio high.
+</Tip>
+
+<Tip>
+  **Use `-b` when translators and styles are irrelevant.** It shaves several seconds off application startup when you are working on core data model or sync code.
+</Tip>
+
+<Tip>
+  **Keep `npm start` running in a separate terminal.** The test runner will trigger a build automatically if the watcher is not running, but having the watcher active means your code changes are already compiled by the time you run the tests.
+</Tip>
+
+<Tip>
+  **Combine `-s` and `-e` to bisect failures.** If a long test run breaks somewhere in the middle, use `-s` and `-e` to narrow down the range, then `-g` to isolate the exact failing assertion.
+</Tip>

@@ -1,0 +1,419 @@
+---
+title: "Zotero.HTTP — Async HTTP Request Client API"
+sidebarTitle: "Zotero.HTTP"
+description: "Make authenticated GET, POST, PUT, and DELETE requests from within Zotero using Mozilla XHR with automatic retries, cookie isolation, and status-code validation."
+---
+
+`Zotero.HTTP` is Zotero's internal HTTP client. It wraps Mozilla's `XMLHttpRequest` in an async, `Promise`-based API that handles credential extraction from URLs, cookie sandbox isolation, automatic exponential-backoff retries on 5xx and 429 responses, background-mode certificate handling, and structured error types. All methods return `Promise<XMLHttpRequest>`, giving you the full response object to inspect headers, parse JSON, or read binary data.
+
+<Note>
+  `Zotero.HTTP.request()` is the modern entry point. The older `Zotero.HTTP.promise()` alias is deprecated and logs a warning — use `request()` directly.
+</Note>
+
+---
+
+## `request()`
+
+The primary method for all HTTP operations. Sends a request and returns a promise that resolves with the raw `XMLHttpRequest` object on success, or rejects with a typed exception on network errors or unexpected HTTP status codes.
+
+```
+Zotero.HTTP.request(method, url, options?) → Promise<XMLHttpRequest>
+```
+
+<ParamField path="method" type="string" required>
+  HTTP method string: `"GET"`, `"POST"`, `"PUT"`, `"PATCH"`, `"DELETE"`, `"HEAD"`, or `"OPTIONS"`. Case-sensitive.
+</ParamField>
+
+<ParamField path="url" type="string | nsIURI" required>
+  The request URL. Embedded `user:password@host` credentials are extracted automatically and sent as a Basic auth header; they are never logged in plaintext. API keys in query strings (`?key=…`) are redacted from debug output.
+</ParamField>
+
+<ParamField path="options" type="Object">
+  Optional request configuration. All fields are optional.
+
+  <ParamField path="options.headers" type="Object | Headers">
+    HTTP headers to include with the request. Keys are case-insensitive (Zotero uses a case-preserving internal map). A `Content-Type` of `application/x-www-form-urlencoded` is set automatically when `body` is present and no explicit `Content-Type` is provided.
+  </ParamField>
+
+  <ParamField path="options.body" type="string | FormData | ArrayBuffer">
+    Request body for `POST`, `PUT`, and `PATCH` methods. When `compressBody` is also set and the method is a write method, the body is gzip-compressed and a `Content-Encoding: gzip` header is added automatically.
+  </ParamField>
+
+  <ParamField path="options.responseType" type="string">
+    XHR2 response type. Common values: `"text"` (default), `"json"`, `"arraybuffer"`, `"blob"`, `"document"`. Controls the type of `xmlhttp.response`.
+  </ParamField>
+
+  <ParamField path="options.successCodes" type="number[] | false">
+    HTTP status codes considered successful. Defaults to `[200]`. Pass `false` to accept any status code without throwing. Any status code **not** in this list causes the promise to reject with `UnexpectedStatusException`.
+  </ParamField>
+
+  <ParamField path="options.timeout" type="number">
+    Request timeout in milliseconds. Defaults to `30000` (30 s). Pass `0` to disable the timeout entirely. Exceeding the timeout rejects with `Zotero.HTTP.TimeoutException`.
+  </ParamField>
+
+  <ParamField path="options.noCache" type="boolean">
+    If `true`, sets `LOAD_BYPASS_CACHE` on the underlying Mozilla channel so the response is never served from the HTTP cache.
+  </ParamField>
+
+  <ParamField path="options.requestObserver" type="function">
+    A callback invoked with the `XMLHttpRequest` object immediately after `open()` and before `send()`. Use this to attach event listeners or inspect the request before it fires.
+    
+    ```javascript
+    requestObserver: (xmlhttp) => {
+      xmlhttp.addEventListener("progress", onProgress);
+    }
+    ```
+  </ParamField>
+
+  <ParamField path="options.followRedirects" type="boolean">
+    Whether to follow HTTP redirects automatically. Defaults to `true`. When set to `false`, a redirect causes the promise to resolve with the `3xx` response rather than the final destination response.
+  </ParamField>
+
+  <ParamField path="options.foreground" type="boolean">
+    If `true`, the request runs in the foreground and certificate or authentication dialogs may be shown to the user. Defaults to `false` (background request — no dialogs).
+  </ParamField>
+
+  <ParamField path="options.cookieSandbox" type="number">
+    A `userContextId` number from `Zotero.HTTP.newCookieContext()` for cookie jar isolation. Requests sharing the same ID share a separate cookie jar that does not interact with the user's main browser session.
+  </ParamField>
+
+  <ParamField path="options.anon" type="boolean">
+    If `true`, sends the request anonymously without the global Firefox cookie jar. No stored credentials are attached.
+  </ParamField>
+
+  <ParamField path="options.debug" type="boolean">
+    If `true`, logs the full response body and status code to the Zotero debug log. Sensitive headers such as `Authorization` and `Zotero-API-Key` are redacted automatically.
+  </ParamField>
+
+  <ParamField path="options.logBodyLength" type="number">
+    Number of characters of the request body to include in debug output. Defaults to `1024`.
+  </ParamField>
+
+  <ParamField path="options.errorDelayIntervals" type="number[]">
+    Array of milliseconds to wait between automatic retries after a `429` or `5xx` response. Defaults to `[2500, 5000, 10000, 20000, 40000, 60000, 120000, 240000, 300000]`.
+  </ParamField>
+
+  <ParamField path="options.errorDelayMax" type="number">
+    Maximum total milliseconds to keep retrying. Defaults to `3600000` (1 hour). Set to `0` to disable automatic retries entirely.
+  </ParamField>
+
+  <ParamField path="options.noRetryOnThrottle" type="boolean">
+    If `true`, a `429` or `503` response with a `Retry-After` header immediately rejects with `UnexpectedStatusException` instead of retrying. Other `5xx` responses (and `503` without `Retry-After`) are still retried automatically.
+  </ParamField>
+
+  <ParamField path="options.compressBody" type="boolean">
+    If `true` and the method is a write method (`POST`, `PUT`, etc.), the body is gzip-compressed before sending and `Content-Encoding: gzip` is added to the request headers.
+  </ParamField>
+
+  <ParamField path="options.cancellerReceiver" type="function">
+    A callback that receives a `cancel()` function. Call that function to abort the in-flight request before it completes.
+  </ParamField>
+</ParamField>
+
+<ResponseField name="Promise<XMLHttpRequest>" type="Promise">
+  Resolves with the raw `XMLHttpRequest` object whose `status`, `responseText`, `response`, and `getAllResponseHeaders()` are all accessible. Rejects with one of the typed exceptions described below.
+</ResponseField>
+
+---
+
+## Basic examples
+
+```javascript
+// Simple GET request — parse JSON response
+const xhr = await Zotero.HTTP.request(
+  "GET",
+  "https://api.zotero.org/users/12345/items?format=json&limit=5",
+  {
+    headers: { "Zotero-API-Key": apiKey, "Zotero-API-Version": "3" },
+    responseType: "json",
+    successCodes: [200]
+  }
+);
+const items = xhr.response; // already a parsed JS object when responseType = "json"
+Zotero.debug(`Fetched ${items.length} items`);
+```
+
+```javascript
+// POST with a JSON body
+const xhr = await Zotero.HTTP.request(
+  "POST",
+  "https://api.zotero.org/users/12345/items",
+  {
+    headers: {
+      "Zotero-API-Key": apiKey,
+      "Zotero-API-Version": "3",
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify([{
+      itemType: "journalArticle",
+      title: "Emergence of Complexity"
+    }]),
+    successCodes: [200]
+  }
+);
+const result = JSON.parse(xhr.responseText);
+Zotero.debug(`Created ${result.successful.length} item(s)`);
+```
+
+```javascript
+// DELETE with permissive success codes
+await Zotero.HTTP.request(
+  "DELETE",
+  "https://api.zotero.org/users/12345/items/ABCDE",
+  {
+    headers: { "Zotero-API-Key": apiKey, "If-Unmodified-Since-Version": "42" },
+    successCodes: [204]
+  }
+);
+```
+
+---
+
+## `newCookieContext()`
+
+Creates an isolated cookie jar backed by a unique Mozilla `userContextId`. All requests that share the same context ID share a private, sandboxed cookie store that is entirely separate from the user's main browser session and from other contexts.
+
+```
+Zotero.HTTP.newCookieContext() → CookieContext
+```
+
+<ResponseField name="CookieContext" type="Object">
+  An object with the following shape:
+
+  <ResponseField name="id" type="number">
+    The numeric `userContextId` to pass as `options.cookieSandbox` to `request()`.
+  </ResponseField>
+  <ResponseField name="getCookies(host)" type="function">
+    Returns an array of `nsICookie` objects for the given hostname within this context.
+  </ResponseField>
+  <ResponseField name="dispose()" type="function">
+    Removes all cookies stored in this context. Call this when the isolated session is no longer needed.
+  </ResponseField>
+</ResponseField>
+
+```javascript
+const ctx = Zotero.HTTP.newCookieContext();
+
+try {
+  // Log in — cookie stored in the isolated jar
+  await Zotero.HTTP.request("POST", "https://example.com/login", {
+    body: "user=alice&pass=secret",
+    cookieSandbox: ctx.id
+  });
+
+  // Authenticated request using the same isolated jar
+  const xhr = await Zotero.HTTP.request("GET", "https://example.com/data", {
+    cookieSandbox: ctx.id,
+    responseType: "json"
+  });
+  return xhr.response;
+}
+finally {
+  ctx.dispose(); // always clean up
+}
+```
+
+---
+
+## Error types
+
+`Zotero.HTTP.request()` rejects with strongly typed exceptions so callers can distinguish between different failure modes.
+
+### `Zotero.HTTP.UnexpectedStatusException`
+
+Thrown when the server returns an HTTP status code that is not in `options.successCodes`.
+
+```javascript
+try {
+  await Zotero.HTTP.request("GET", url, { successCodes: [200] });
+}
+catch (e) {
+  if (e instanceof Zotero.HTTP.UnexpectedStatusException) {
+    Zotero.debug(`HTTP ${e.status} from ${e.url}: ${e.message}`);
+
+    if (e.is4xx()) {
+      // Client error — don't retry
+    } else if (e.is5xx()) {
+      // Server error — may be retried automatically
+    }
+  }
+}
+```
+
+<ResponseField name="status" type="number">
+  The HTTP status code returned by the server (e.g., `404`, `429`, `500`). May be `0` if the connection failed before receiving a response.
+</ResponseField>
+
+<ResponseField name="url" type="string">
+  The request URL (with passwords and API keys redacted).
+</ResponseField>
+
+<ResponseField name="message" type="string">
+  Human-readable error description.
+</ResponseField>
+
+<ResponseField name="xmlhttp" type="XMLHttpRequest">
+  The underlying `XMLHttpRequest` object. Access `xmlhttp.responseText` or `xmlhttp.getAllResponseHeaders()` for further diagnosis.
+</ResponseField>
+
+<ResponseField name="channelStatus" type="number | null">
+  The Mozilla channel status code when `status` is `0` (i.e., the TCP/TLS layer failed). `null` when the HTTP layer responded normally.
+</ResponseField>
+
+<ResponseField name="is4xx()" type="function">
+  Returns `true` when `status` is in the 400–499 range.
+</ResponseField>
+
+<ResponseField name="is5xx()" type="function">
+  Returns `true` when `status` is in the 500–599 range.
+</ResponseField>
+
+---
+
+### `Zotero.HTTP.BrowserOfflineException`
+
+Thrown immediately when a request is attempted and Zotero detects that the application is offline (`Zotero.HTTP.browserIsOffline()` returns `true`). No network connection is attempted.
+
+```javascript
+catch (e) {
+  if (e instanceof Zotero.HTTP.BrowserOfflineException) {
+    Zotero.debug("No network connection — skipping sync");
+  }
+}
+```
+
+---
+
+### `Zotero.HTTP.TimeoutException`
+
+Thrown when the request exceeds `options.timeout` milliseconds without a response.
+
+```javascript
+catch (e) {
+  if (e instanceof Zotero.HTTP.TimeoutException) {
+    Zotero.debug(e.message); // "Request timed out after 30000 ms"
+  }
+}
+```
+
+---
+
+### `Zotero.HTTP.CancelledException`
+
+Thrown when the caller invokes the canceller function received via `options.cancellerReceiver`.
+
+```javascript
+let cancelRequest;
+const requestPromise = Zotero.HTTP.request("GET", largeFileURL, {
+  cancellerReceiver: (cancel) => { cancelRequest = cancel; },
+  responseType: "arraybuffer"
+});
+
+// Later, in response to user action:
+cancelRequest();
+
+try {
+  await requestPromise;
+}
+catch (e) {
+  if (e instanceof Zotero.HTTP.CancelledException) {
+    Zotero.debug("Request cancelled by user");
+  }
+}
+```
+
+---
+
+### `Zotero.HTTP.SecurityException`
+
+Thrown when a TLS/SSL security error prevents the request from completing (e.g., invalid certificate, HSTS failure).
+
+---
+
+## Automatic retry behaviour
+
+`Zotero.HTTP.request()` automatically retries requests that fail with a `429 Too Many Requests` or `5xx` server error response, using an exponential back-off schedule.
+
+| Interval index | Delay |
+|---|---|
+| 0 | 2.5 s |
+| 1 | 5 s |
+| 2 | 10 s |
+| 3 | 20 s |
+| 4 | 40 s |
+| 5 | 60 s |
+| 6 | 120 s |
+| 7 | 240 s |
+| 8 | 300 s |
+| (max) | 1 hour total |
+
+To disable retries for a specific request, set `options.errorDelayMax` to `0`:
+
+```javascript
+const xhr = await Zotero.HTTP.request("GET", url, {
+  errorDelayMax: 0 // fail immediately on any error status
+});
+```
+
+To disable retries globally (e.g., during testing), set the module flag:
+
+```javascript
+Zotero.HTTP.disableErrorRetry = true;
+```
+
+<Warning>
+  Setting `Zotero.HTTP.disableErrorRetry = true` is a global, persistent flag that affects all subsequent requests in the session. Reset it to `false` after your tests or it will remain in effect for the application's lifetime.
+</Warning>
+
+---
+
+## Complete example — sync-safe paginated fetch
+
+```javascript
+async function fetchAllItems(userID, apiKey) {
+  const baseURL = `https://api.zotero.org/users/${userID}/items`;
+  const headers = {
+    "Zotero-API-Key": apiKey,
+    "Zotero-API-Version": "3"
+  };
+
+  let start = 0;
+  const limit = 100;
+  const allItems = [];
+
+  while (true) {
+    let xhr;
+    try {
+      xhr = await Zotero.HTTP.request(
+        "GET",
+        `${baseURL}?format=json&limit=${limit}&start=${start}`,
+        {
+          headers,
+          responseType: "json",
+          successCodes: [200],
+          timeout: 60000,
+          noRetryOnThrottle: false // let the retry logic handle 429s
+        }
+      );
+    }
+    catch (e) {
+      if (e instanceof Zotero.HTTP.BrowserOfflineException) {
+        Zotero.debug("Offline — aborting item fetch");
+        break;
+      }
+      throw e;
+    }
+
+    const page = xhr.response;
+    if (!page.length) break;
+
+    allItems.push(...page);
+
+    const totalResults = parseInt(xhr.getResponseHeader("Total-Results"), 10);
+    start += limit;
+    if (start >= totalResults) break;
+  }
+
+  return allItems;
+}
+```

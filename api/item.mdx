@@ -1,0 +1,626 @@
+---
+title: "Zotero.Item — Bibliographic Item and Attachment API"
+sidebarTitle: "Item"
+description: "Complete API reference for Zotero.Item, the core class representing bibliographic records, attachments, notes, and annotations in a Zotero library."
+---
+
+`Zotero.Item` is the foundational object of the Zotero data model. Every bibliographic record, PDF attachment, web snapshot, note, and annotation in a library is represented as a `Zotero.Item` instance. Items extend `Zotero.DataObject`, inheriting shared identifier and sync machinery, and are retrieved or persisted through the companion `Zotero.Items` registry singleton.
+
+## Constructor
+
+```javascript
+new Zotero.Item(itemTypeOrID)
+```
+
+Creates a new, unsaved item. Passing a type string or numeric type ID immediately initialises the type-specific `_itemData` map so that `setField()` calls succeed before `saveTx()` is called.
+
+<ParamField path="itemTypeOrID" type="string | integer" optional>
+  The item-type name (e.g. `'journalArticle'`, `'book'`, `'attachment'`) or its
+  numeric ID from `Zotero.ItemTypes`. If omitted the type must be set later via
+  `setType()` before saving.
+</ParamField>
+
+```javascript
+// Create a new journal article
+const item = new Zotero.Item('journalArticle');
+item.libraryID = Zotero.Libraries.userLibraryID;
+item.setField('title', 'Quantum Entanglement in Social Networks');
+item.setField('date', '2024');
+await item.saveTx();
+```
+
+---
+
+## Properties
+
+<ResponseField name="id" type="integer | null">
+  Database primary key assigned after the first `saveTx()`. Read-only; setting
+  it before save throws if an `id` is already present.
+</ResponseField>
+
+<ResponseField name="key" type="string | null">
+  Eight-character alphanumeric sync key (e.g. `'A1B2C3D4'`). Assigned
+  automatically on save; can be set manually before the first save for import
+  scenarios.
+</ResponseField>
+
+<ResponseField name="libraryID" type="integer | null">
+  The `libraryID` of the library this item belongs to. Must be set before saving
+  an item that was not created with a type (or defaults to
+  `Zotero.Libraries.userLibraryID` when omitted in some paths).
+</ResponseField>
+
+<ResponseField name="libraryKey" type="string">
+  Convenience composite in the form `"<libraryID>/<key>"`. Read-only; useful for
+  logging and cross-library comparisons.
+</ResponseField>
+
+<ResponseField name="itemTypeID" type="integer">
+  Numeric item type ID. Read-only; use `setType()` to change the type.
+</ResponseField>
+
+<ResponseField name="itemType" type="string">
+  Human-readable item-type name derived from `itemTypeID` (e.g.
+  `'journalArticle'`). Read-only convenience accessor.
+</ResponseField>
+
+<ResponseField name="dateAdded" type="string">
+  ISO 8601 timestamp of when the item was first saved to the database.
+</ResponseField>
+
+<ResponseField name="dateModified" type="string">
+  ISO 8601 timestamp of the last modification; updated automatically by
+  `saveTx()` unless `skipDateModifiedUpdate` is passed in options.
+</ResponseField>
+
+<ResponseField name="version" type="integer">
+  Zotero sync API version number; `0` for items that have never been synced.
+</ResponseField>
+
+<ResponseField name="parentID" type="integer | false | undefined">
+  Database ID of the parent item (for attachments, notes, and annotations).
+  `false` when there is no parent; `undefined` if the concept doesn't apply.
+  Settable — assigning it also updates `parentKey`.
+</ResponseField>
+
+<ResponseField name="parentKey" type="string | false | undefined">
+  Sync key of the parent item. Settable. See `parentID` for semantics.
+</ResponseField>
+
+<ResponseField name="parentItem" type="Zotero.Item | undefined">
+  Resolved parent `Zotero.Item` instance, or `undefined` if the parent is not
+  loaded.
+</ResponseField>
+
+<ResponseField name="topLevelItem" type="Zotero.Item">
+  Walks up the parent chain and returns the root-level item.
+</ResponseField>
+
+<ResponseField name="firstCreator" type="string">
+  Formatted string for the first creator (e.g. `'Smith'` or `'Smith and Jones'`)
+  suitable for display in lists. Updated by the database layer on load.
+</ResponseField>
+
+<ResponseField name="deleted" type="boolean">
+  `true` when the item is in the library trash. Settable; changes are persisted
+  on the next `saveTx()`.
+</ResponseField>
+
+### Attachment Properties
+
+<ResponseField name="attachmentLinkMode" type="integer | null">
+  Numeric link-mode constant (see table below). Only meaningful for attachment
+  items.
+
+  | Constant | Value | Meaning |
+  |---|---|---|
+  | `Zotero.Attachments.LINK_MODE_IMPORTED_FILE` | `0` | File copied into Zotero storage |
+  | `Zotero.Attachments.LINK_MODE_IMPORTED_URL` | `1` | Web page saved to Zotero storage |
+  | `Zotero.Attachments.LINK_MODE_LINKED_FILE` | `2` | File linked by path on disk |
+  | `Zotero.Attachments.LINK_MODE_LINKED_URL` | `3` | URL-only link, no local file |
+  | `Zotero.Attachments.LINK_MODE_EMBEDDED_IMAGE` | `4` | Image embedded inside a note |
+</ResponseField>
+
+<ResponseField name="attachmentContentType" type="string | null">
+  MIME type of the attachment file, e.g. `'application/pdf'`.
+</ResponseField>
+
+<ResponseField name="attachmentPath" type="string | null">
+  Absolute or relative file-system path to the attachment file.
+</ResponseField>
+
+<ResponseField name="attachmentCharset" type="string | null">
+  Character set label (e.g. `'utf-8'`) for text-based attachments.
+</ResponseField>
+
+### Annotation Properties
+
+<ResponseField name="annotationType" type="string | null">
+  Type of annotation: `'highlight'`, `'note'`, `'image'`, or `'ink'`.
+</ResponseField>
+
+<ResponseField name="annotationText" type="string | null">
+  The highlighted or selected text for highlight annotations.
+</ResponseField>
+
+<ResponseField name="annotationComment" type="string | null">
+  The user's comment or note body attached to the annotation.
+</ResponseField>
+
+<ResponseField name="annotationColor" type="string | null">
+  Hex color string (e.g. `'#ffd400'`) representing the annotation highlight
+  color.
+</ResponseField>
+
+<ResponseField name="annotationPageLabel" type="string | null">
+  Display page label (e.g. `'42'`, `'xiv'`) for where the annotation appears.
+</ResponseField>
+
+<ResponseField name="annotationPosition" type="string | null">
+  JSON-serialised position object describing the exact location of the annotation
+  within the document.
+</ResponseField>
+
+---
+
+## Field Methods
+
+### `getField(field, unformatted?, includeBaseMapped?)`
+
+Retrieves the value of a bibliographic field by name or numeric ID.
+
+<ParamField path="field" type="string | integer" required>
+  Field name (e.g. `'title'`, `'date'`, `'url'`) or numeric field ID.
+</ParamField>
+
+<ParamField path="unformatted" type="boolean" optional>
+  When `true`, multi-part date fields are returned raw and bidi control
+  characters are omitted. Defaults to `false`.
+</ParamField>
+
+<ParamField path="includeBaseMapped" type="boolean" optional>
+  When `true` and `field` is a base field name, returns the value of the
+  type-specific mapped field (e.g. `'label'` for `'publisher'` on an audio
+  recording). Defaults to `false`.
+</ParamField>
+
+<ResponseField name="returns" type="string">
+  Field value as a string, or an empty string `''` if the field has no value for
+  this item type.
+</ResponseField>
+
+```javascript
+const title = item.getField('title');
+const rawDate = item.getField('date', true); // unformatted
+const year = item.getField('year');           // convenience shorthand
+```
+
+### `setField(field, value)`
+
+Sets a bibliographic field value. Changes are staged in memory and only written
+to the database when `saveTx()` is called.
+
+<ParamField path="field" type="string | integer" required>
+  Field name or ID.
+</ParamField>
+
+<ParamField path="value" type="string | number | null" required>
+  New value. Passing `false` or `null` clears the field.
+</ParamField>
+
+```javascript
+item.setField('title', 'A New Title');
+item.setField('DOI', '10.1234/example');
+await item.saveTx();
+```
+
+---
+
+## Creator Methods
+
+### `getCreators()`
+
+Returns a shallow copy of the item's creator array in Zotero's internal format.
+
+<ResponseField name="returns" type="Object[]">
+  Array of creator objects with properties:
+  - `firstName` / `lastName` (or `name` for single-field mode)
+  - `creatorTypeID` — numeric creator-type id
+  - `fieldMode` — `0` for two-field, `1` for single-field
+</ResponseField>
+
+```javascript
+const creators = item.getCreators();
+// [{ firstName: 'Jane', lastName: 'Smith', creatorTypeID: 1, fieldMode: 0 }]
+```
+
+### `getCreatorsJSON()`
+
+Returns creators in API JSON format with string `creatorType` names.
+
+<ResponseField name="returns" type="Object[]">
+  Array of objects with `firstName`/`lastName` (or `name`) and `creatorType`
+  string (e.g. `'author'`, `'editor'`).
+</ResponseField>
+
+### `setCreators(data, options?)`
+
+Replaces all creators on the item.
+
+<ParamField path="data" type="Object[]" required>
+  Array of creator objects in internal or API JSON format. Each object must
+  include `creatorType` (string) or `creatorTypeID` (integer) plus name fields.
+</ParamField>
+
+<ParamField path="options" type="Object" optional>
+  - `strict` (`boolean`) — throw on invalid creator type instead of silently
+    coercing to primary type.
+</ParamField>
+
+```javascript
+item.setCreators([
+  { firstName: 'Jane', lastName: 'Smith', creatorType: 'author' },
+  { firstName: 'Bob',  lastName: 'Jones', creatorType: 'editor' }
+]);
+await item.saveTx();
+```
+
+---
+
+## Tag Methods
+
+### `getTags()`
+
+Returns a deep copy of all tags assigned to the item.
+
+<ResponseField name="returns" type="Object[]">
+  Array of `{ tag: string, type: integer }` objects. `type` is `0` for manual
+  tags and `1` for automatic tags.
+</ResponseField>
+
+### `addTag(name, type?)`
+
+Adds a tag to the item, or updates its type if the tag already exists.
+
+<ParamField path="name" type="string" required>
+  Tag string to add.
+</ParamField>
+
+<ParamField path="type" type="integer" optional>
+  Tag type: `0` (manual, default) or `1` (automatic).
+</ParamField>
+
+<ResponseField name="returns" type="boolean">
+  `true` if a change was made; `false` if the tag already existed with the same
+  type.
+</ResponseField>
+
+### `removeTag(tagName)`
+
+Removes a tag from the item.
+
+<ParamField path="tagName" type="string" required>
+  The tag string to remove.
+</ParamField>
+
+<ResponseField name="returns" type="boolean">
+  `true` if the tag was present and removed; `false` otherwise.
+</ResponseField>
+
+```javascript
+item.addTag('machine-learning');
+item.addTag('reviewed', 0);
+item.removeTag('machine-learning');
+await item.saveTx();
+```
+
+---
+
+## Collection Methods
+
+### `getCollections(includeTrashed?)`
+
+Returns the IDs of collections this item belongs to.
+
+<ParamField path="includeTrashed" type="boolean" optional>
+  Include collections that are in the trash. Defaults to `false`.
+</ParamField>
+
+<ResponseField name="returns" type="integer[]">
+  Array of collection database IDs.
+</ResponseField>
+
+### `addToCollection(collectionIDOrKey)`
+
+Adds the item to a collection without removing it from existing collections.
+Requires a subsequent `saveTx()`.
+
+<ParamField path="collectionIDOrKey" type="integer | string" required>
+  Numeric collection ID or sync key string.
+</ParamField>
+
+### `removeFromCollection(collectionIDOrKey)`
+
+Removes the item from a collection. Requires a subsequent `saveTx()`.
+
+<ParamField path="collectionIDOrKey" type="integer | string" required>
+  Numeric collection ID or sync key string.
+</ParamField>
+
+```javascript
+const col = Zotero.Collections.getByLibrary(Zotero.Libraries.userLibraryID)[0];
+item.addToCollection(col.id);
+await item.saveTx();
+```
+
+---
+
+## Type-checking Methods
+
+### `isRegularItem()`
+
+<ResponseField name="returns" type="boolean">
+  `true` for standard bibliographic items (not notes, attachments, or
+  annotations).
+</ResponseField>
+
+### `isAttachment()`
+
+<ResponseField name="returns" type="boolean">
+  `true` when `itemType === 'attachment'`.
+</ResponseField>
+
+### `isNote()`
+
+<ResponseField name="returns" type="boolean">
+  `true` when `itemType === 'note'`.
+</ResponseField>
+
+### `isAnnotation()`
+
+<ResponseField name="returns" type="boolean">
+  `true` when `itemType === 'annotation'`.
+</ResponseField>
+
+### `isTopLevelItem()`
+
+<ResponseField name="returns" type="boolean">
+  `true` for regular items and for standalone attachments/notes with no parent.
+</ResponseField>
+
+### `isEditable(op?)`
+
+Checks whether the item may be edited by the current user, accounting for
+library editability and group permissions.
+
+<ParamField path="op" type="string" optional>
+  Operation to check; defaults to `'edit'`.
+</ParamField>
+
+<ResponseField name="returns" type="boolean">
+  `true` if the item can be edited.
+</ResponseField>
+
+---
+
+## Child-item Retrieval Methods
+
+### `getAttachments(includeTrashed?)`
+
+<ParamField path="includeTrashed" type="boolean" optional>
+  Include trashed attachment items. Defaults to `false`.
+</ParamField>
+
+<ResponseField name="returns" type="integer[]">
+  Array of child attachment item IDs. Must be called on a regular item.
+</ResponseField>
+
+### `getNotes(includeTrashed?)`
+
+<ParamField path="includeTrashed" type="boolean" optional>
+  Include trashed note items. Defaults to `false`.
+</ParamField>
+
+<ResponseField name="returns" type="integer[]">
+  Array of child note item IDs. Throws if called on a note item.
+</ResponseField>
+
+### `getAnnotations(includeTrashed?, asIDs?)`
+
+Returns annotations belonging to a file-attachment item.
+
+<ParamField path="includeTrashed" type="boolean" optional>
+  Include trashed annotations. Defaults to `false`.
+</ParamField>
+
+<ParamField path="asIDs" type="boolean" optional>
+  When `true`, return an array of item IDs instead of `Zotero.Item` objects.
+</ParamField>
+
+<ResponseField name="returns" type="Zotero.Item[] | integer[]">
+  Annotation items (or their IDs). Throws if called on a non-file-attachment.
+</ResponseField>
+
+### `getBestAttachment()`
+
+Async. Locates the best PDF or EPUB attachment for a regular item, ranked by
+whether the attachment URL matches the item URL and by MIME type preference.
+
+<ResponseField name="returns" type="Promise<Zotero.Item | false>">
+  Resolves with the best attachment item, or `false` if none exists. Throws if
+  called on a non-regular item.
+</ResponseField>
+
+---
+
+## Display Methods
+
+### `getDisplayTitle(includeAuthorAndDate?)`
+
+Returns the computed display title for use in the items list. For items without
+a `title` field value (letters, interviews), this may be constructed from
+creator names.
+
+<ParamField path="includeAuthorAndDate" type="boolean" optional>
+  Currently unused in the base implementation; reserved for subclass use.
+</ParamField>
+
+<ResponseField name="returns" type="string">
+  Human-readable display title string.
+</ResponseField>
+
+---
+
+## Persistence Methods
+
+### `saveTx(options?)`
+
+Async. Wraps the underlying `save()` in a database transaction. This is the
+standard method for persisting item changes.
+
+<ParamField path="options" type="Object" optional>
+  - `skipDateModifiedUpdate` (`boolean`) — do not bump `dateModified`.
+  - `skipEditCheck` (`boolean`) — bypass the editability check (use with care).
+  - `skipAll` (`boolean`) — skip all optional update side effects.
+  - `notifierQueue` — batches notifier events into an existing queue.
+</ParamField>
+
+<ResponseField name="returns" type="Promise<integer | true>">
+  Resolves with the new item ID for newly created items, or `true` for updates.
+</ResponseField>
+
+<Warning>
+  Always `await` `saveTx()`. Unhandled promise rejections will silently swallow
+  database errors.
+</Warning>
+
+---
+
+## Serialisation Methods
+
+### `toJSON(options?)`
+
+Serialises the item to a plain object in Zotero API JSON format, suitable for
+export or sync payloads.
+
+<ParamField path="options" type="Object" optional>
+  - `mode` (`'new' | 'patch' | 'full'`) — controls which fields are included.
+    `'patch'` includes only changed fields; `'full'` includes all.
+  - `includeKey` (`boolean`) — include the `key` field.
+  - `includeVersion` (`boolean`) — include the `version` field.
+</ParamField>
+
+<ResponseField name="returns" type="Object">
+  Plain JavaScript object with all bibliographic fields, creators, tags,
+  collections, and relations.
+</ResponseField>
+
+### `fromJSON(json, options?)`
+
+Applies data from a Zotero API JSON object to this item instance. Does **not**
+save; call `saveTx()` afterwards.
+
+<ParamField path="json" type="Object" required>
+  Plain object in Zotero API JSON format.
+</ParamField>
+
+<ParamField path="options" type="Object" optional>
+  - `strict` (`boolean`) — throw on invalid creator types or unknown fields.
+</ParamField>
+
+---
+
+## The `Zotero.Items` Registry
+
+`Zotero.Items` is the global singleton for loading and looking up item objects.
+
+### `Zotero.Items.get(ids)`
+
+Retrieves one or more already-loaded items from the in-memory object cache.
+
+<ParamField path="ids" type="integer | integer[]" required>
+  A single item ID or an array of IDs.
+</ParamField>
+
+<ResponseField name="returns" type="Zotero.Item | Zotero.Item[] | false">
+  The matching item(s), or `false` / an empty array if not found. Throws
+  `UnloadedDataException` for IDs that are registered but not yet loaded.
+</ResponseField>
+
+### `Zotero.Items.getByLibraryAndKey(libraryID, key)`
+
+Looks up a loaded item by its library ID and sync key.
+
+<ParamField path="libraryID" type="integer" required>
+  Target library's database ID.
+</ParamField>
+
+<ParamField path="key" type="string" required>
+  Eight-character sync key.
+</ParamField>
+
+<ResponseField name="returns" type="Zotero.Item | false">
+  The matching item, or `false` if not found.
+</ResponseField>
+
+### `Zotero.Items.getAll(libraryID, onlyTopLevel?, includeDeleted?, asIDs?)`
+
+Async. Returns all items in the specified library.
+
+<ParamField path="libraryID" type="integer" required>
+  Library to query.
+</ParamField>
+
+<ParamField path="onlyTopLevel" type="boolean" optional>
+  Exclude child attachments and notes. Defaults to `false`.
+</ParamField>
+
+<ParamField path="includeDeleted" type="boolean" optional>
+  Include items in the trash. Defaults to `false`.
+</ParamField>
+
+<ParamField path="asIDs" type="boolean" optional>
+  Resolve with integer IDs instead of `Zotero.Item` objects. Defaults to
+  `false`.
+</ParamField>
+
+<ResponseField name="returns" type="Promise<Zotero.Item[] | integer[]>">
+  All matching items (or their IDs).
+</ResponseField>
+
+---
+
+## Realistic Usage Example
+
+```javascript
+// Create a book item, populate it, tag it, and attach a PDF
+async function addBookWithPDF(pdfFilePath) {
+  const item = new Zotero.Item('book');
+  item.libraryID = Zotero.Libraries.userLibraryID;
+  item.setField('title', 'The Art of Readable Code');
+  item.setField('publisher', "O'Reilly Media");
+  item.setField('date', '2011');
+  item.setCreators([
+    { firstName: 'Dustin', lastName: 'Boswell', creatorType: 'author' },
+    { firstName: 'Trevor', lastName: 'Foucher', creatorType: 'author' }
+  ]);
+  item.addTag('programming');
+  item.addTag('code quality');
+
+  await item.saveTx();
+
+  // Import the accompanying PDF as a child attachment
+  const attachment = await Zotero.Attachments.importFromFile({
+    file: pdfFilePath,
+    parentItemID: item.id
+  });
+
+  Zotero.debug(`Saved item ${item.id} with attachment ${attachment.id}`);
+  return item;
+}
+```
+
+<Tip>
+  Use `item.getBestAttachment()` later to retrieve the primary PDF for opening
+  in the built-in reader, rather than iterating `item.getAttachments()` manually.
+</Tip>

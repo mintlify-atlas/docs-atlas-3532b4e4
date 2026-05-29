@@ -1,0 +1,485 @@
+---
+title: "Zotero Architecture: All Layers from Platform to UI"
+sidebarTitle: "Architecture"
+description: "A complete technical map of Zotero's stack: XPCOM modules, ORM data model, SQLite, sync pipeline, HTTP server, plugin system, React/XUL UI, and build tooling."
+---
+
+Zotero is a Firefox-based desktop application that runs as a privileged XUL/XHTML application on the Mozilla platform — the same runtime that powers Firefox. It is **not** an Electron app and is **not** a web app. This means every piece of code runs with chrome privileges, has full access to the file system and OS via Mozilla's APIs (`Services`, `ChromeUtils`, `IOUtils`, `PathUtils`, `Cc`, `Ci`, `Cu`), and follows the component model of Mozilla's XPCOM architecture. This page maps every layer of the stack so you can navigate the codebase with confidence.
+
+## Repository layout
+
+```
+zotero/
+├── chrome/
+│   ├── content/
+│   │   └── zotero/
+│   │       ├── zotero.mjs              # Module loader — bootstraps the Zotero global
+│   │       ├── zoteroPane.xhtml        # Main library window
+│   │       ├── zoteroPane.js           # Main window controller
+│   │       ├── elements/               # XUL custom elements (Web Components)
+│   │       ├── components/             # React components (itemTree, collectionTree…)
+│   │       └── xpcom/                  # Core XPCOM modules (all attach to Zotero.*)
+│   │           ├── zotero.js           # Zotero global object definition
+│   │           ├── db.js               # SQLite layer (Zotero.DB)
+│   │           ├── data/               # ORM-like data model
+│   │           │   ├── dataObject.js   # Base class (Zotero.DataObject)
+│   │           │   ├── dataObjects.js  # Base manager class
+│   │           │   ├── item.js         # Zotero.Item
+│   │           │   ├── items.js        # Zotero.Items (cache + queries)
+│   │           │   ├── collection.js   # Zotero.Collection
+│   │           │   ├── collections.js  # Zotero.Collections
+│   │           │   ├── search.js       # Zotero.Search
+│   │           │   ├── searches.js     # Zotero.Searches
+│   │           │   ├── library.js      # Zotero.Library
+│   │           │   ├── libraries.js    # Zotero.Libraries
+│   │           │   ├── feed.js / feedItem.js  # RSS feed support
+│   │           │   ├── group.js / groups.js   # Group libraries
+│   │           │   └── tags.js / creators.js / relations.js …
+│   │           ├── sync/               # Sync subsystem
+│   │           │   ├── syncRunner.js   # Orchestrator (Zotero.Sync.Runner)
+│   │           │   ├── syncEngine.js   # Object-level sync logic
+│   │           │   ├── syncAPIClient.js# HTTP calls to api.zotero.org
+│   │           │   ├── syncLocal.js    # Local sync state management
+│   │           │   └── syncFullTextEngine.js
+│   │           ├── storage/            # File sync (ZFS + WebDAV)
+│   │           │   ├── zfs.js          # Zotero File Storage
+│   │           │   └── webdav.js       # WebDAV backend
+│   │           ├── server/             # Local HTTP server
+│   │           ├── pluginAPI/          # Plugin-facing managed APIs
+│   │           │   ├── menuManager.js
+│   │           │   ├── itemPaneManager.js
+│   │           │   ├── itemTreeManager.js
+│   │           │   └── pluginAPIBase.mjs
+│   │           ├── translate/          # Translation framework (submodule)
+│   │           └── utilities/          # Shared utility library (submodule)
+│   ├── locale/
+│   │   └── en-US/zotero/              # Fluent .ftl localization files
+│   └── skin/
+│       └── default/zotero/            # Icons and static assets
+├── scss/                               # SCSS source
+│   ├── mac/ win/ linux/               # Platform-specific overrides
+├── resource/
+│   └── config.mjs                     # ZOTERO_CONFIG constants
+├── reader/                            # Git submodule: PDF/EPUB reader
+├── note-editor/                       # Git submodule: note editor
+├── document-worker/                   # Git submodule: PDF processing
+├── translators/                       # Git submodule: 760+ web translators
+├── styles/                            # Git submodule: CSL citation styles
+├── js-build/                          # Custom Node.js build system
+├── test/
+│   ├── tests/                         # Mocha test files (*Test.js)
+│   ├── content/support.js             # Shared test helpers
+│   └── runtests.sh                    # Test runner entry point
+├── chrome.manifest                    # Mozilla chrome registration
+├── package.json                       # npm scripts + dependencies
+└── build/                             # Build output (do not edit directly)
+```
+
+---
+
+## Layer 1 — XPCOM modules (core business logic)
+
+All core business logic lives in `chrome/content/zotero/xpcom/`. The entry point `chrome/content/zotero/zotero.mjs` loads these modules **sequentially** at startup and attaches each one to the global `Zotero` namespace. There are no ES module exports for core code — every subsystem is a property of `Zotero`.
+
+```javascript
+// Examples of globally available XPCOM modules
+Zotero.Items          // Item manager (queries + cache)
+Zotero.Collections    // Collection manager
+Zotero.Libraries      // Library manager
+Zotero.DB             // SQLite database layer
+Zotero.Sync.Runner    // Sync orchestrator
+Zotero.Server         // Local HTTP server
+Zotero.Plugins        // Plugin (Add-on) manager
+Zotero.MenuManager    // Plugin menu registration API
+Zotero.Prefs          // Preferences wrapper
+Zotero.Schema         // Database schema migration
+Zotero.Notifier       // In-process event bus
+```
+
+Mozilla/XPCOM platform globals available everywhere in privileged code:
+
+| Global | Source |
+|--------|--------|
+| `Services` | `resource://gre/modules/Services.sys.mjs` |
+| `ChromeUtils` | Built-in platform API |
+| `Cc`, `Ci`, `Cu`, `Cr` | XPCOM component shortcuts |
+| `IOUtils`, `PathUtils` | Async file I/O |
+| `AppConstants` | Build-time constants |
+| `AsyncShutdown` | Shutdown lifecycle hooks |
+
+---
+
+## Layer 2 — Data model
+
+The data model (`chrome/content/zotero/xpcom/data/`) provides an ORM-like abstraction over the SQLite database. All classes follow a consistent hierarchy and usage pattern.
+
+### Class hierarchy
+
+```
+Zotero.DataObject        (dataObject.js)  — base class
+├── Zotero.Item          (item.js)        — journal articles, books, web pages, …
+├── Zotero.Collection    (collection.js)  — folder-like groupings
+├── Zotero.Search        (search.js)      — saved searches
+└── Zotero.Library       (library.js)     — user library or group library
+    ├── Zotero.Feed      (feed.js)        — RSS feed library
+    └── Zotero.Group     (group.js)       — collaborative group library
+
+Zotero.DataObjects       (dataObjects.js) — base manager class
+├── Zotero.Items         (items.js)       — in-memory cache + query helpers
+├── Zotero.Collections   (collections.js)
+├── Zotero.Searches      (searches.js)
+└── Zotero.Libraries     (libraries.js)
+```
+
+**Singular classes** (`Zotero.Item`, `Zotero.Collection`, etc.) represent individual database rows and carry dirty-tracking for changed fields.
+
+**Plural classes** (`Zotero.Items`, `Zotero.Collections`, etc.) manage the in-memory object cache, load objects from the database on demand, and provide query helpers.
+
+### Persistence pattern
+
+All saves are asynchronous and go through a database transaction:
+
+```javascript
+// Create a new journal article
+let item = new Zotero.Item('journalArticle');
+item.setField('title', 'Quantum Entanglement in Practice');
+item.setField('publicationTitle', 'Nature Physics');
+item.setCreator(0, {
+  firstName: 'Ada',
+  lastName: 'Lovelace',
+  creatorType: 'author'
+});
+// saveTx() opens a transaction, writes all dirty fields, and resolves
+// with the new item ID.
+let itemID = await item.saveTx();
+
+// Load an existing item by ID
+let existing = await Zotero.Items.getAsync(itemID);
+existing.setField('year', '2024');
+await existing.saveTx();
+
+// Delete an item
+await existing.eraseTx();
+```
+
+### Additional data-layer files
+
+| File | Purpose |
+|------|---------|
+| `cachedTypes.js` | In-memory cache of item types and creator types from the database |
+| `itemFields.js` | Field validity and base-field mapping |
+| `tags.js` | Tag CRUD and tag-item associations |
+| `creators.js` | Creator deduplication and name normalization |
+| `relations.js` | RDF-like predicate/object relations between items |
+| `dataObjectUtilities.js` | Merge, diff, and conflict-resolution helpers |
+| `dataCache.js` | Generic keyed object cache with eviction |
+| `notes.js` | Note-specific query helpers |
+| `searchConditions.js` | Declarative search condition definitions |
+
+---
+
+## Layer 3 — Database
+
+Zotero stores all library data in a **SQLite** database via Mozilla's `mozStorage` API, wrapped in `chrome/content/zotero/xpcom/db.js` as `Zotero.DB`.
+
+### Core API
+
+```javascript
+// Single async query — returns an array of row objects
+let rows = await Zotero.DB.queryAsync(
+  "SELECT itemID, title FROM items WHERE libraryID = ?",
+  [libraryID]
+);
+
+// Query returning a single value
+let count = await Zotero.DB.valueQueryAsync(
+  "SELECT COUNT(*) FROM items WHERE libraryID = ?",
+  [libraryID]
+);
+
+// Explicit transaction (for multiple writes)
+await Zotero.DB.executeTransaction(async function () {
+  await Zotero.DB.queryAsync(
+    "UPDATE items SET synced = 0 WHERE libraryID = ?",
+    [libraryID]
+  );
+  await Zotero.DB.queryAsync(
+    "INSERT INTO syncQueue (libraryID, objectType) VALUES (?, ?)",
+    [libraryID, 'item']
+  );
+});
+```
+
+`item.saveTx()` and other data-object save methods open their own transactions internally, so you rarely need to call `executeTransaction` directly unless you are doing bulk operations or implementing a new persistence pathway.
+
+<Warning>
+  Never write raw SQL against the Zotero database from a plugin. The schema is internal and subject to change without notice. Use the data-model classes (`Zotero.Item`, `Zotero.Items.getAsync()`, etc.) instead.
+</Warning>
+
+---
+
+## Layer 4 — Sync system
+
+The sync system synchronizes libraries with the Zotero cloud API (`api.zotero.org`, version 3) and optionally syncs attached files to Zotero File Storage or a WebDAV server.
+
+### Data sync pipeline
+
+```
+Zotero.Sync.Runner  (syncRunner.js)
+│  Orchestrates the full sync cycle — checks credentials, locks the UI,
+│  dispatches per-library engines, reports errors.
+│
+├── Zotero.Sync.Data.Engine  (syncEngine.js)
+│     Handles object-level sync logic for one library:
+│     uploads local changes, downloads remote changes, resolves conflicts.
+│
+├── Zotero.Sync.Data.APIClient  (syncAPIClient.js)
+│     Makes authenticated HTTP requests to https://api.zotero.org/
+│     using API v3 semantics (version headers, since= params, etc.).
+│
+└── Zotero.Sync.Data.Local  (syncLocal.js)
+      Manages local sync metadata: last-sync versions, sync queues,
+      unsynced object tracking.
+```
+
+### File sync pipeline
+
+```
+Zotero.Sync.Storage  (storage.js)
+├── ZFS backend   (storage/zfs.js)    — Zotero-hosted file storage
+└── WebDAV backend (storage/webdav.js) — self-hosted WebDAV
+```
+
+### Real-time streaming
+
+`streamer.js` maintains a WebSocket connection to `wss://stream.zotero.org/` for push notifications when another client modifies a synced library.
+
+---
+
+## Layer 5 — Local HTTP server
+
+Zotero starts an HTTP server on **`localhost:23119`** when it launches. This serves two purposes:
+
+1. **Browser connector integration** — the Zotero Connector (browser extension) sends translation requests and item saves to this server.
+2. **Local API** — third-party tools and scripts can read/write library data and trigger operations without running inside the Zotero process.
+
+The server is implemented in `chrome/content/zotero/xpcom/server/`. Endpoint handlers inherit from a base class and are registered with `Zotero.Server`. The configuration constant `API_URL` in `resource/config.mjs` points to the cloud API; the local server is a separate, unlisted port.
+
+```bash
+# Ping the local server
+curl http://localhost:23119/
+
+# Retrieve items from the default library
+curl http://localhost:23119/zotero/items
+
+# Save a webpage item from the connector
+curl -X POST http://localhost:23119/connector/saveItems \
+  -H "Content-Type: application/json" \
+  -d '{"items": [{"itemType": "webpage", "title": "Example"}]}'
+```
+
+---
+
+## Layer 6 — Plugin system
+
+Plugins are Firefox Add-on Manager extensions packaged as `.xpi` files. Zotero loads them via `Zotero.Plugins` (`xpcom/plugins.js`), which wraps the standard `AddonManager` API.
+
+### Bootstrap lifecycle
+
+Each plugin provides a `bootstrap.js` with up to four exported functions:
+
+| Function | When called | Arguments |
+|----------|-------------|-----------|
+| `startup(params, reason)` | Plugin activated / app starts | `{ id, version, rootURI, resourceURI, reason }` |
+| `shutdown(params, reason)` | Plugin disabled / app shuts down | `{ id, reason }` |
+| `onMainWindowLoad(params)` | Main library window opens | `{ window }` |
+| `onMainWindowUnload(params)` | Main library window closes | `{ window }` |
+
+Reason codes include `APP_STARTUP` (1), `APP_SHUTDOWN` (2), `ADDON_ENABLE` (3), `ADDON_DISABLE` (4), `ADDON_INSTALL` (5), `ADDON_UNINSTALL` (6), `ADDON_UPGRADE` (7), and `ADDON_DOWNGRADE` (8).
+
+Plugin code runs in a privileged `Cu.Sandbox` with access to `ChromeUtils`, `fetch`, `XMLHttpRequest`, `crypto`, `DOMParser`, `URL`, and other web APIs, plus the full `Zotero` global.
+
+### Plugin API surface
+
+Managed, versioned APIs in `xpcom/pluginAPI/` provide stable interfaces that survive Zotero updates:
+
+<CardGroup cols={2}>
+  <Card title="Zotero.MenuManager" icon="bars" href="/api/menu-manager">
+    Register menu items in any menubar menu, context menu, or toolbar target across the main window and reader window. Supports `menuitem`, `separator`, and `submenu` types.
+  </Card>
+  <Card title="Zotero.ItemPaneManager" icon="sidebar" href="/api/item-pane-manager">
+    Add custom sections to the item detail pane on the right side of the library window.
+  </Card>
+  <Card title="Zotero.ItemTreeManager" icon="table-columns" href="/api/item-tree-manager">
+    Add custom columns to the item list (the center panel). Supports custom data sources and renderers.
+  </Card>
+  <Card title="Plugin Overview" icon="gear" href="/plugins/overview">
+    Learn about the full plugin development surface: bootstrap lifecycle, APIs, localization, and more.
+  </Card>
+</CardGroup>
+
+All plugin API methods accept a `pluginID` parameter (your `manifest.json` gecko `id`) so Zotero can automatically clean up your registrations when the plugin is disabled or uninstalled.
+
+---
+
+## Layer 7 — User interface
+
+Zotero's UI is a hybrid of three technologies layered on top of each other.
+
+### XUL main window
+
+`chrome/content/zotero/zoteroPane.xhtml` is the root document of the main library window. It uses XUL elements (`<splitter>`, `<toolbar>`, `<menubar>`, `<tabbox>`) alongside HTML content. The corresponding controller is `zoteroPane.js`, which exposes `window.ZoteroPane`.
+
+### XUL custom elements
+
+`chrome/content/zotero/elements/` contains Web Components that extend `XULElementBase` (defined in `elements/base.js`). `XULElementBase` provides:
+
+- `init()` / `destroy()` lifecycle hooks called by `connectedCallback` / `disconnectedCallback`
+- A `content` getter for declarative template-based rendering
+- Automatic re-render throttling
+
+Custom elements are registered with `customElements.define()` and used directly in XUL markup.
+
+### React components
+
+`chrome/content/zotero/components/` contains React 18 components for the most interactive and performance-sensitive parts of the UI:
+
+| Component | File | Purpose |
+|-----------|------|---------|
+| Item tree | `itemTree.jsx` | Virtualized list of library items (the center panel) |
+| Collection tree | `collectionTree.jsx` | Library/collection sidebar (the left panel) |
+| Tag selector | `tagSelector/` | Colored tag filtering panel |
+
+React components are rendered into DOM nodes created within XUL documents using `ReactDOM.createRoot()`. They communicate back to the XUL layer through the `Zotero.Notifier` event bus.
+
+### SCSS styles
+
+All styles are authored in SCSS in `scss/` and compiled to CSS by Dart Sass during the build. Platform-specific rules live in:
+
+- `scss/mac/` — macOS visual tweaks
+- `scss/win/` — Windows visual tweaks
+- `scss/linux/` — Linux visual tweaks
+
+### Localization (Fluent)
+
+All user-visible strings are localized via Mozilla's **Fluent** system. `.ftl` files live in `chrome/locale/<lang>/zotero/`. The canonical source locale is `en-US`.
+
+```
+chrome/locale/en-US/zotero/
+├── zotero.ftl         # Main application strings
+├── preferences.ftl    # Preferences window strings
+├── reader.ftl         # PDF/EPUB reader strings
+└── …
+```
+
+Strings are referenced in XUL via `data-l10n-id` attributes and in JavaScript via `Zotero.getString()` (legacy `.properties` API) or the `document.l10n` Fluent API. All new strings must go into `.ftl` files — do **not** add strings to the legacy `.properties` or `.dtd` files.
+
+---
+
+## Layer 8 — Build system
+
+The build system is a **custom Node.js pipeline** in `js-build/` (not Webpack, not Vite). The configuration in `js-build/config.js` defines every input and output.
+
+<Tabs>
+  <Tab title="npm scripts">
+    | Command | Effect |
+    |---------|--------|
+    | `npm run build` | Full build (Babel + Sass + Browserify + symlinks) |
+    | `npm run clean-build` | Wipe `build/` and rebuild from scratch |
+    | `npm start` | Full build, then start the file watcher |
+    | `npm run sass` | Recompile SCSS only |
+    | `npm run js` | Retranspile JavaScript only |
+    | `npm run clean` | Delete the `build/` directory |
+  </Tab>
+  <Tab title="Babel (JS/JSX)">
+    All `.js` and `.jsx` files in `chrome/`, `components/`, `defaults/`, and `test/` are transpiled with Babel using:
+
+    - `@babel/preset-react` for JSX → `React.createElement` calls
+    - `babel-plugin-transform-es2015-modules-commonjs` to convert `import`/`export` to CommonJS `require()` for the XUL environment
+
+    ESLint v9 flat config (`eslint.config.mjs`) uses `@zotero/eslint-config`, the Babel parser, and the React plugin. Run `npx eslint <file>` to lint individual files.
+  </Tab>
+  <Tab title="Sass (SCSS → CSS)">
+    All `.scss` files in `scss/` and `chrome/skin/` are compiled with **Dart Sass** (`sass` npm package ≥ 1.69). The build script `js-build/sass.js` processes each entry point and writes the compiled CSS alongside the source in `build/`.
+  </Tab>
+  <Tab title="Browserify (npm → XUL bundles)">
+    Select npm packages that must be available inside the XUL environment are bundled with Browserify:
+
+    - `react` and `react-dom`
+    - `react-select`
+    - `sinon` (for tests)
+    - `url` (WHATWG URL polyfill)
+
+    The bundles land in `build/` and are loaded via `<script>` tags in XUL documents.
+  </Tab>
+  <Tab title="Symlinks">
+    Source files that do not require transformation (plain `.js` modules, XUL files, icons, submodule outputs) are connected into `build/` via symlinks rather than being copied. This means edits to those files are immediately reflected in `build/` without a rebuild step.
+  </Tab>
+</Tabs>
+
+---
+
+## Submodules
+
+Several major features are maintained in separate repositories and included via Git submodules:
+
+<CardGroup cols={2}>
+  <Card title="reader/" icon="book-open" href="https://github.com/zotero/reader">
+    PDF, EPUB, and web snapshot reader with annotation support. Built separately and symlinked into `build/`.
+  </Card>
+  <Card title="note-editor/" icon="pen" href="https://github.com/zotero/note-editor">
+    Rich-text note editor (ProseMirror-based). Handles both standalone notes and item notes.
+  </Card>
+  <Card title="document-worker/" icon="file-pdf" href="https://github.com/zotero/document-worker">
+    Web Worker for PDF text extraction, annotation import/export, and document manipulation.
+  </Card>
+  <Card title="translators/" icon="arrow-right-arrow-left" href="https://github.com/zotero/translators">
+    760+ web translators for importing metadata from journals, catalogs, and databases. Developed and tested with the Scaffold IDE.
+  </Card>
+  <Card title="styles/" icon="quote-right" href="https://github.com/citation-style-language/styles">
+    The Citation Style Language style repository. Provides thousands of citation formats for the Zotero citation engine.
+  </Card>
+  <Card title="utilities/ & translate/" icon="wrench" href="https://github.com/zotero/zotero-utilities">
+    Shared utility library and the translation framework, used by both Zotero and the Zotero Connector browser extension.
+  </Card>
+</CardGroup>
+
+---
+
+## Configuration constants
+
+`resource/config.mjs` exports a single `ZOTERO_CONFIG` object with all build-time and runtime constants:
+
+```javascript
+// resource/config.mjs
+export var ZOTERO_CONFIG = {
+  GUID:          'zotero@zotero.org',
+  CLIENT_NAME:   'Zotero',
+  API_URL:       'https://api.zotero.org/',
+  STREAMING_URL: 'wss://stream.zotero.org/',
+  API_VERSION:    3,
+  PREF_BRANCH:   'extensions.zotero.',
+  // … more constants
+};
+```
+
+This file is imported early in `zotero.js` via `ChromeUtils.importESModule('resource://zotero/config.mjs')` and the values are copied onto the `Zotero` global.
+
+---
+
+## Code style summary
+
+<Note>
+  Understanding the code style is essential for patch review. All contributions are expected to follow these conventions.
+</Note>
+
+| Convention | Rule |
+|------------|------|
+| Indentation | Tabs, not spaces |
+| `let` vs `const` | Use `let` by default; `const` only for true scalar constants |
+| Brace style | Opening brace on same line; `else`/`catch` on their own line |
+| Comments | Use `--` (two hyphens), not an em dash `—` |
+| Blank lines | Indent blank lines to match surrounding indentation level |
+| Namespace | Objects attach to `Zotero.*`, no ES module exports in core |
+| Async | `async`/`await` throughout; no raw `.then()` chains in new code |
+| New strings | `.ftl` files only — never `.properties` or `.dtd` |

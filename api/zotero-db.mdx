@@ -1,0 +1,335 @@
+---
+title: "Zotero.DB — SQLite Database Access API"
+sidebarTitle: "Zotero.DB"
+description: "Query and transact against Zotero's SQLite database with async helpers for rows, columns, single values, and nested savepoint transactions."
+---
+
+`Zotero.DB` is Zotero's interface to the underlying SQLite database, built on top of Mozilla's `mozStorage` / `Sqlite.sys.mjs` engine. Every method is asynchronous and returns a `Promise`, allowing you to use standard `async`/`await` patterns throughout your plugin or extension code. The module handles parameter binding, `NULL` coercion, boolean-guard validation, and nested transactions automatically, so you rarely need to think about the raw SQL driver. The primary instance (`Zotero.DB`) targets the main `zotero.sqlite` file; additional `Zotero.DBConnection` instances can be created for external databases.
+
+<Note>
+  Always run write queries (INSERT, UPDATE, DELETE) inside `executeTransaction()`. Calling bare write queries outside a transaction is possible but risks partial writes if Zotero shuts down mid-operation.
+</Note>
+
+---
+
+## `queryAsync()`
+
+Executes an arbitrary SQL statement and returns all matching rows as an array of objects whose keys correspond to column names.
+
+```
+Zotero.DB.queryAsync(sql, params?, options?) → Promise<Object[]|boolean>
+```
+
+For `SELECT` statements the promise resolves with an array of row objects. For `INSERT`, `UPDATE`, `DELETE`, and DDL statements it resolves with `true` (or the last-inserted row ID for an `INSERT`). An empty result set resolves with an empty array `[]`, not `false`.
+
+<ParamField path="sql" type="string" required>
+  The SQL statement to execute. Use `?` positional placeholders or `:name` named placeholders.
+</ParamField>
+
+<ParamField path="params" type="Array | Object | scalar">
+  Bound parameters. Pass an array for positional (`?`) placeholders, a plain object for named (`:name`) placeholders, or a single scalar that will be automatically wrapped in an array. `null` values are safely substituted with hard-coded SQL `NULL`. Boolean values are **not** accepted — use `1`/`0` instead.
+</ParamField>
+
+<ParamField path="options" type="Object">
+  Optional execution hints passed through to the underlying connection.
+</ParamField>
+
+<ResponseField name="Promise<Object[] | boolean>" type="Promise">
+  Resolves with an array of plain objects (one per row) for `SELECT`, or with `true`/row-id for write statements.
+</ResponseField>
+
+```javascript
+// SELECT — returns an array of row objects
+const rows = await Zotero.DB.queryAsync(
+  "SELECT itemID, title FROM items WHERE libraryID = ? AND itemTypeID = ?",
+  [1, 2]
+);
+for (const row of rows) {
+  Zotero.debug(`Item ${row.itemID}: ${row.title}`);
+}
+
+// INSERT inside a transaction
+await Zotero.DB.executeTransaction(async function () {
+  await Zotero.DB.queryAsync(
+    "INSERT INTO tags (name, type) VALUES (?, ?)",
+    ["machine-learning", 0]
+  );
+});
+```
+
+<Warning>
+  Never pass JavaScript `boolean` values as parameters. Zotero.DB throws an explicit error: `"Invalid boolean parameter"`. Convert booleans to `1` or `0` before binding.
+</Warning>
+
+---
+
+## `executeTransaction()`
+
+Wraps an `async` function inside a database transaction. If the function completes without throwing, the transaction is committed. If it throws, the transaction is rolled back automatically. Transactions are **nested** via SQLite savepoints, so calling `executeTransaction()` from within an already-open transaction creates a savepoint rather than a new top-level transaction.
+
+```
+Zotero.DB.executeTransaction(func, options?) → Promise<any>
+```
+
+<ParamField path="func" type="async function" required>
+  An `async` function (or function returning a `Promise`) containing all DB operations that should be atomic. The function receives no arguments.
+</ParamField>
+
+<ParamField path="options" type="Object">
+  <ParamField path="options.exclusive" type="boolean">
+    If `true`, the transaction acquires an exclusive SQLite lock, preventing concurrent reads. Defaults to `false`.
+  </ParamField>
+  <ParamField path="options.noExistingTransaction" type="boolean">
+    If `true`, throws an error when called from within an already-open transaction. Use this to assert that a code path should never be called in a nested context.
+  </ParamField>
+</ParamField>
+
+<ResponseField name="Promise<any>" type="Promise">
+  Resolves with the return value of `func`, or rejects and rolls back if `func` throws.
+</ResponseField>
+
+```javascript
+// Atomic batch insert — all rows land or none do
+await Zotero.DB.executeTransaction(async function () {
+  const collectionID = await Zotero.DB.valueQueryAsync(
+    "SELECT collectionID FROM collections WHERE collectionName = ?",
+    ["My Reading List"]
+  );
+
+  for (const itemID of [101, 102, 103]) {
+    await Zotero.DB.queryAsync(
+      "INSERT OR IGNORE INTO collectionItems (collectionID, itemID) VALUES (?, ?)",
+      [collectionID, itemID]
+    );
+  }
+});
+```
+
+<Tip>
+  Place `executeTransaction()` calls in a `try/finally` block when you need cleanup logic that must run regardless of success or failure. The rollback happens automatically, but you may still need to reset in-memory state.
+</Tip>
+
+---
+
+## `columnQueryAsync()`
+
+Executes a `SELECT` and returns the **first column** of every row as a flat array of scalar values. This is the idiomatic way to retrieve a list of IDs or strings.
+
+```
+Zotero.DB.columnQueryAsync(sql, params?) → Promise<any[]>
+```
+
+<ParamField path="sql" type="string" required>
+  A `SELECT` statement. Only the first column of the result set is returned.
+</ParamField>
+
+<ParamField path="params" type="Array | Object | scalar">
+  Bound parameters, identical to `queryAsync()`.
+</ParamField>
+
+<ResponseField name="Promise<any[]>" type="Promise">
+  Resolves with a (possibly empty) array of scalar values from the first column of each row.
+</ResponseField>
+
+```javascript
+// Fetch all item IDs in a collection
+const itemIDs = await Zotero.DB.columnQueryAsync(
+  "SELECT itemID FROM collectionItems WHERE collectionID = ?",
+  [collectionID]
+);
+// itemIDs => [12, 47, 103, 210]
+```
+
+---
+
+## `valueQueryAsync()`
+
+Executes a `SELECT` and returns a single scalar value — the first column of the first row. Returns `false` when no rows are found.
+
+```
+Zotero.DB.valueQueryAsync(sql, params?) → Promise<any|false>
+```
+
+<ParamField path="sql" type="string" required>
+  A `SELECT` statement expected to produce at most one row.
+</ParamField>
+
+<ParamField path="params" type="Array | Object | scalar">
+  Bound parameters, identical to `queryAsync()`.
+</ParamField>
+
+<ResponseField name="Promise<any | false>" type="Promise">
+  Resolves with the scalar value, or `false` if no rows match.
+</ResponseField>
+
+```javascript
+const count = await Zotero.DB.valueQueryAsync(
+  "SELECT COUNT(*) FROM items WHERE libraryID = ?",
+  [Zotero.Libraries.userLibraryID]
+);
+Zotero.debug(`Library contains ${count} items`);
+
+// Check existence
+const exists = await Zotero.DB.valueQueryAsync(
+  "SELECT 1 FROM tags WHERE name = ? LIMIT 1",
+  ["open-access"]
+);
+if (!exists) {
+  Zotero.debug("Tag not found");
+}
+```
+
+---
+
+## `rowQueryAsync()`
+
+Executes a `SELECT` and returns the **first row** as a plain object. Returns `false` when no rows are found.
+
+```
+Zotero.DB.rowQueryAsync(sql, params?) → Promise<Object|false>
+```
+
+<ParamField path="sql" type="string" required>
+  A `SELECT` statement expected to return a single row.
+</ParamField>
+
+<ParamField path="params" type="Array | Object | scalar">
+  Bound parameters, identical to `queryAsync()`.
+</ParamField>
+
+<ResponseField name="Promise<Object | false>" type="Promise">
+  Resolves with a plain object whose keys are column names, or `false` if no rows match.
+</ResponseField>
+
+```javascript
+const row = await Zotero.DB.rowQueryAsync(
+  "SELECT itemID, dateAdded, dateModified FROM items WHERE key = ?",
+  ["ABCD1234"]
+);
+if (row) {
+  Zotero.debug(`Found item ${row.itemID}, added ${row.dateAdded}`);
+}
+```
+
+---
+
+## `tableExists()`
+
+Returns whether a table with the given name exists in the current database.
+
+```
+Zotero.DB.tableExists(table) → Promise<boolean>
+```
+
+<ParamField path="table" type="string" required>
+  The name of the SQLite table to check.
+</ParamField>
+
+<ResponseField name="Promise<boolean>" type="Promise">
+  Resolves with `true` if the table exists, `false` otherwise.
+</ResponseField>
+
+```javascript
+if (await Zotero.DB.tableExists("syncDeleteLog")) {
+  const rows = await Zotero.DB.queryAsync("SELECT * FROM syncDeleteLog LIMIT 10");
+  Zotero.debug(rows);
+}
+```
+
+---
+
+## `indexExists()`
+
+Returns whether a named index exists in the database.
+
+```
+Zotero.DB.indexExists(index) → Promise<boolean>
+```
+
+<ParamField path="index" type="string" required>
+  The name of the SQLite index to check.
+</ParamField>
+
+<ResponseField name="Promise<boolean>" type="Promise">
+  Resolves with `true` if the index exists, `false` otherwise.
+</ResponseField>
+
+```javascript
+if (!(await Zotero.DB.indexExists("items_synced"))) {
+  await Zotero.DB.queryAsync(
+    "CREATE INDEX items_synced ON items(synced)"
+  );
+}
+```
+
+---
+
+## `getNextID()`
+
+Returns the next available integer ID for a given table and column by finding `MAX(column) + 1`. Useful when you need to pre-allocate a row ID before insertion.
+
+```
+Zotero.DB.getNextID(table, column) → Promise<number>
+```
+
+<ParamField path="table" type="string" required>
+  The table to inspect.
+</ParamField>
+
+<ParamField path="column" type="string" required>
+  The integer primary-key column to scan.
+</ParamField>
+
+<ResponseField name="Promise<number>" type="Promise">
+  Resolves with `MAX(column) + 1`, or `1` if the table is empty.
+</ResponseField>
+
+```javascript
+const nextTagID = await Zotero.DB.getNextID("tags", "tagID");
+await Zotero.DB.executeTransaction(async function () {
+  await Zotero.DB.queryAsync(
+    "INSERT INTO tags (tagID, name, type) VALUES (?, ?, 0)",
+    [nextTagID, "peer-reviewed"]
+  );
+});
+```
+
+<Warning>
+  `getNextID()` is **not** race-safe on its own. In concurrent scenarios, wrap both the `getNextID()` call and the subsequent `INSERT` inside `executeTransaction()` so the exclusive lock prevents another writer from claiming the same ID.
+</Warning>
+
+---
+
+## Transaction timestamps
+
+Within an open transaction, three convenience getters expose the transaction's reference time. They throw `"Transaction not in progress"` if accessed outside a transaction.
+
+| Getter | Type | Description |
+|---|---|---|
+| `Zotero.DB.transactionDate` | `Date` | JavaScript `Date` object (second granularity) |
+| `Zotero.DB.transactionDateTime` | `string` | SQL `DATETIME` string (UTC) |
+| `Zotero.DB.transactionTimestamp` | `number` | Unix timestamp (seconds) |
+
+```javascript
+await Zotero.DB.executeTransaction(async function () {
+  const ts = Zotero.DB.transactionDateTime; // e.g. "2024-03-15 12:00:00"
+  await Zotero.DB.queryAsync(
+    "UPDATE items SET dateModified = ? WHERE itemID = ?",
+    [ts, 42]
+  );
+});
+```
+
+---
+
+## Parameter binding reference
+
+| Scenario | Correct syntax |
+|---|---|
+| Single positional value | `queryAsync(sql, singleValue)` |
+| Multiple positional values | `queryAsync(sql, [v1, v2, v3])` |
+| Named parameters | `queryAsync("… WHERE x = :x", { x: 5 })` |
+| Force integer type | `queryAsync(sql, [{ int: someVar }])` |
+| Force string type | `queryAsync(sql, [{ string: someVar }])` |
+| SQL `NULL` | Pass `null` — automatically becomes SQL `NULL` |
+| Boolean | ❌ Not allowed — use `1` / `0` |

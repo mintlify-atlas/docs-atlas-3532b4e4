@@ -1,0 +1,422 @@
+---
+title: "Zotero.Collection — Library Collection API Reference"
+sidebarTitle: "Collection"
+description: "Full API reference for Zotero.Collection and Zotero.Collections, covering how to create, query, and manage collections and their items."
+---
+
+`Zotero.Collection` represents a named folder-like grouping within a Zotero library. Collections can be nested to any depth, and a single item can belong to multiple collections simultaneously. Collections extend `Zotero.DataObject` and are managed through the `Zotero.Collections` registry singleton, which maintains the in-memory cache for all loaded collection objects.
+
+## Constructor
+
+```javascript
+new Zotero.Collection(params?)
+```
+
+Creates a new, unsaved collection. Properties can be passed as an initialisation
+object or set individually before calling `saveTx()`.
+
+<ParamField path="params" type="Object" optional>
+  Optional initialisation object supporting the following keys:
+  - `name` (`string`) — display name for the collection
+  - `libraryID` (`integer`) — target library
+  - `parentID` (`integer`) — parent collection database ID
+  - `parentKey` (`string`) — parent collection sync key
+</ParamField>
+
+```javascript
+const col = new Zotero.Collection({ name: 'My Reading List' });
+col.libraryID = Zotero.Libraries.userLibraryID;
+await col.saveTx();
+```
+
+---
+
+## Properties
+
+<ResponseField name="id" type="integer | null">
+  Database primary key, assigned after the first `saveTx()`. Read-only after
+  assignment; use `Zotero.Collections.get(id)` to retrieve an existing
+  collection by ID.
+</ResponseField>
+
+<ResponseField name="key" type="string | null">
+  Eight-character alphanumeric sync key (e.g. `'E4F5G6H7'`). Assigned
+  automatically on save; can be set manually for import workflows.
+</ResponseField>
+
+<ResponseField name="libraryID" type="integer | null">
+  The `libraryID` of the library that owns this collection. Must be set before
+  saving.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  Display name of the collection. Setting this property marks the collection as
+  changed; persist with `saveTx()`. The value is automatically trimmed and
+  Unicode-normalised on assignment.
+</ResponseField>
+
+<ResponseField name="parentID" type="integer | false">
+  Database ID of the parent collection, or `false` if this is a top-level
+  collection. Setting also updates `parentKey`.
+</ResponseField>
+
+<ResponseField name="parentKey" type="string | false">
+  Sync key of the parent collection. Preferred when working with API data since
+  database IDs can differ across devices.
+</ResponseField>
+
+<ResponseField name="version" type="integer">
+  Zotero sync API version number; `0` for collections that have never synced.
+</ResponseField>
+
+<ResponseField name="synced" type="boolean">
+  `true` when the collection's current state matches what was last uploaded to
+  the Zotero sync server.
+</ResponseField>
+
+<ResponseField name="deleted" type="boolean">
+  `true` when the collection is in the library trash.
+</ResponseField>
+
+---
+
+## Child-collection Methods
+
+### `hasChildCollections(includeTrashed?)`
+
+<ParamField path="includeTrashed" type="boolean" optional>
+  Count trashed subcollections. Defaults to `false`.
+</ParamField>
+
+<ResponseField name="returns" type="boolean">
+  `true` if the collection has at least one subcollection that matches the filter.
+</ResponseField>
+
+### `getChildCollections(asIDs?, includeTrashed?)`
+
+Returns the direct subcollections of this collection.
+
+<ParamField path="asIDs" type="boolean" optional>
+  When `true`, returns an array of collection IDs instead of objects. Defaults
+  to `false`.
+</ParamField>
+
+<ParamField path="includeTrashed" type="boolean" optional>
+  Include trashed child collections. Defaults to `false`.
+</ParamField>
+
+<ResponseField name="returns" type="Zotero.Collection[] | integer[]">
+  Direct child collections (or their IDs), sorted by locale-aware name
+  comparison.
+</ResponseField>
+
+### `getDescendents(nested?, type?, includeTrashed?, level?)`
+
+Retrieves all descendant collections and/or items in a flat or nested structure.
+
+<ParamField path="nested" type="boolean" optional>
+  Return a tree structure instead of a flat list. Defaults to `false`.
+</ParamField>
+
+<ParamField path="type" type="'collection' | 'item' | null" optional>
+  Limit results to a specific type. `null` returns both collections and items.
+</ParamField>
+
+<ParamField path="includeTrashed" type="boolean" optional>
+  Include trashed descendants. Defaults to `false`.
+</ParamField>
+
+<ResponseField name="returns" type="Object[]">
+  Array of descriptor objects with `id`, `type` (`'collection'` or `'item'`),
+  and `level` (depth from this collection).
+</ResponseField>
+
+---
+
+## Item Membership Methods
+
+### `hasChildItems()`
+
+<ResponseField name="returns" type="boolean">
+  `true` if the collection contains at least one item.
+</ResponseField>
+
+### `getChildItems(asIDs?, includeTrashed?)`
+
+Returns items directly in this collection (not in subcollections).
+
+<ParamField path="asIDs" type="boolean" optional>
+  Return item IDs instead of `Zotero.Item` objects. Defaults to `false`.
+</ParamField>
+
+<ParamField path="includeTrashed" type="boolean" optional>
+  Include trashed items. Defaults to `false`.
+</ParamField>
+
+<ResponseField name="returns" type="Zotero.Item[] | integer[]">
+  Array of direct child items (or their IDs).
+</ResponseField>
+
+### `hasItem(item)`
+
+Checks whether an item is a direct member of this collection.
+
+<ParamField path="item" type="Zotero.Item | integer" required>
+  A `Zotero.Item` instance or a numeric item ID.
+</ParamField>
+
+<ResponseField name="returns" type="boolean">
+  `true` if the item is a direct child of this collection.
+</ResponseField>
+
+### `addItem(itemID, options?)`
+
+Adds a single item to the collection. Must be called inside a database
+transaction and does not require a separate `saveTx()`.
+
+<ParamField path="itemID" type="integer" required>
+  Database ID of the item to add.
+</ParamField>
+
+<ParamField path="options" type="Object" optional>
+  Options forwarded to the underlying `item.save()` call.
+</ParamField>
+
+<ResponseField name="returns" type="Promise<void>">
+  Resolves when the membership has been committed to the database.
+</ResponseField>
+
+### `addItems(itemIDs, options?)`
+
+Adds multiple items to the collection in a single batch operation. Must be
+called inside a database transaction.
+
+<ParamField path="itemIDs" type="integer[]" required>
+  Array of item database IDs.
+</ParamField>
+
+<ParamField path="options" type="Object" optional>
+  - `skipDateModifiedUpdate` (`boolean`) — do not update `dateModified` on the
+    affected items. Defaults to `true` internally.
+  - `skipEditCheck` (`boolean`) — bypass editability check.
+</ParamField>
+
+<ResponseField name="returns" type="Promise<void>">
+  Resolves once all items have been added.
+</ResponseField>
+
+### `removeItem(itemID, options?)`
+
+Removes a single item from the collection. The item is **not** deleted from the
+library. Must be called inside a database transaction.
+
+<ParamField path="itemID" type="integer" required>
+  Database ID of the item to remove.
+</ParamField>
+
+<ParamField path="options" type="Object" optional>
+  Options forwarded to `item.save()`.
+</ParamField>
+
+<ResponseField name="returns" type="Promise<void>">
+  Resolves when the item has been removed from the collection.
+</ResponseField>
+
+### `removeItems(itemIDs, options?)`
+
+Removes multiple items from the collection in a single batch. The items are not
+deleted from the library.
+
+<ParamField path="itemIDs" type="integer[]" required>
+  Array of item IDs to remove.
+</ParamField>
+
+<ResponseField name="returns" type="Promise<void>">
+  Resolves once all removals have been written to the database.
+</ResponseField>
+
+<Note>
+  `addItem()`, `addItems()`, `removeItem()`, and `removeItems()` all require an
+  active database transaction. Wrap calls with `Zotero.DB.executeTransaction()`
+  or use them inside an existing transaction callback.
+</Note>
+
+---
+
+## Persistence Methods
+
+### `saveTx(options?)`
+
+Async. Persists the collection to the database, creating a new record or
+updating the existing one.
+
+<ParamField path="options" type="Object" optional>
+  - `skipDateModifiedUpdate` (`boolean`) — do not bump `dateModified`.
+  - `skipEditCheck` (`boolean`) — bypass library editability check.
+  - `notifierQueue` — batch notifier events into an existing queue.
+</ParamField>
+
+<ResponseField name="returns" type="Promise<integer | true>">
+  Resolves with the new collection ID on creation, or `true` on update.
+</ResponseField>
+
+---
+
+## Serialisation Methods
+
+### `toJSON(options?)`
+
+Serialises the collection to a plain object in Zotero API JSON format.
+
+<ParamField path="options" type="Object" optional>
+  - `includeKey` (`boolean`) — include the `key` field.
+  - `includeVersion` (`boolean`) — include the `version` field.
+  - `mode` (`'new' | 'patch' | 'full'`) — controls which fields appear.
+</ParamField>
+
+<ResponseField name="returns" type="Object">
+  Plain JavaScript object with `name`, `parentCollection`, `relations`, and
+  optional meta fields `numCollections` and `numItems`.
+</ResponseField>
+
+### `fromJSON(json, options?)`
+
+Populates this collection instance from an API JSON object. Does not save.
+
+<ParamField path="json" type="Object" required>
+  Plain object in Zotero API JSON format.
+</ParamField>
+
+<ParamField path="options" type="Object" optional>
+  Reserved for future use.
+</ParamField>
+
+---
+
+## The `Zotero.Collections` Registry
+
+`Zotero.Collections` is the global singleton for looking up collection objects.
+
+### `Zotero.Collections.get(id)`
+
+<ParamField path="id" type="integer | integer[]" required>
+  A single collection ID or an array of IDs.
+</ParamField>
+
+<ResponseField name="returns" type="Zotero.Collection | Zotero.Collection[] | false">
+  The matching collection(s), or `false` if not found.
+</ResponseField>
+
+### `Zotero.Collections.getByLibraryAndKey(libraryID, key)`
+
+<ParamField path="libraryID" type="integer" required>
+  Target library database ID.
+</ParamField>
+
+<ParamField path="key" type="string" required>
+  Eight-character sync key of the collection.
+</ParamField>
+
+<ResponseField name="returns" type="Zotero.Collection | false">
+  The matching collection, or `false` if not found.
+</ResponseField>
+
+### `Zotero.Collections.getByLibrary(libraryID, recursive?, includeTrashed?)`
+
+Returns all top-level collections in a library, optionally including their
+descendants.
+
+<ParamField path="libraryID" type="integer" required>
+  Target library database ID.
+</ParamField>
+
+<ParamField path="recursive" type="boolean" optional>
+  When `true`, includes all descendant collections in depth-first order with a
+  `level` property on each. Defaults to `false`.
+</ParamField>
+
+<ParamField path="includeTrashed" type="boolean" optional>
+  Include deleted collections. Defaults to `false`.
+</ParamField>
+
+<ResponseField name="returns" type="Zotero.Collection[]">
+  Collections sorted locale-alphabetically by name.
+</ResponseField>
+
+### `Zotero.Collections.getByParent(parentCollectionID, recursive?, includeTrashed?)`
+
+Returns direct subcollections of a given collection.
+
+<ParamField path="parentCollectionID" type="integer" required>
+  Database ID of the parent collection.
+</ParamField>
+
+<ParamField path="recursive" type="boolean" optional>
+  Include all descendant collections. Defaults to `false`.
+</ParamField>
+
+<ParamField path="includeTrashed" type="boolean" optional>
+  Include trashed collections. Defaults to `false`.
+</ParamField>
+
+<ResponseField name="returns" type="Zotero.Collection[]">
+  Matching collections sorted locale-alphabetically.
+</ResponseField>
+
+### `Zotero.Collections.getCollectionsContainingItems(itemIDs, asIDs?)`
+
+Finds every collection that contains **all** of the specified items.
+
+<ParamField path="itemIDs" type="integer[]" required>
+  Array of item database IDs. An empty array returns `[]` immediately.
+</ParamField>
+
+<ParamField path="asIDs" type="boolean" optional>
+  Return an array of collection IDs instead of objects. Defaults to `false`.
+</ParamField>
+
+<ResponseField name="returns" type="Zotero.Collection[] | integer[]">
+  Collections (or their IDs) that contain every item in `itemIDs`.
+</ResponseField>
+
+---
+
+## Realistic Usage Example
+
+```javascript
+// Build a two-level collection hierarchy and add items to the child
+async function organiseByYear(items, year) {
+  const lib = Zotero.Libraries.userLibraryID;
+
+  // Get or create a top-level "Archive" collection
+  let archive = Zotero.Collections.getByLibrary(lib)
+    .find(c => c.name === 'Archive');
+
+  if (!archive) {
+    archive = new Zotero.Collection({ name: 'Archive', libraryID: lib });
+    await archive.saveTx();
+  }
+
+  // Create a year subcollection under Archive
+  const yearCol = new Zotero.Collection({
+    name: String(year),
+    libraryID: lib,
+    parentID: archive.id
+  });
+  await yearCol.saveTx();
+
+  // Add items in a single transaction
+  await Zotero.DB.executeTransaction(async () => {
+    await yearCol.addItems(items.map(i => i.id));
+  });
+
+  Zotero.debug(`Added ${items.length} items to ${archive.name} > ${yearCol.name}`);
+  return yearCol;
+}
+```
+
+<Tip>
+  Use `Zotero.Collections.getCollectionsContainingItems([itemID])` to find all
+  collections an item belongs to, rather than iterating over all collections
+  manually.
+</Tip>

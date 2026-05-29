@@ -1,0 +1,362 @@
+---
+title: "ItemPaneManager — Zotero Item Pane Section & Row API"
+sidebarTitle: "Item Pane Manager"
+description: "Register custom sections and info-row fields in Zotero's item pane. Control rendering, lifecycle hooks, header icons, sidenav icons, and action buttons."
+---
+
+`Zotero.ItemPaneManager` lets plugins add two kinds of UI to the item detail panel that appears whenever a library item is selected: full **custom sections** (collapsible panels with arbitrary HTML content and action buttons) and custom **info rows** (labelled text fields inside the built-in Info section). Both kinds are automatically removed when the owning plugin shuts down.
+
+Use `registerSection` when you need a dedicated collapsible panel — for example, to display reading notes, citation counts, or a custom metadata block. Use `registerInfoRow` when you only need a single labelled field slotted inside the existing Info section.
+
+---
+
+## registerSection(options)
+
+Registers a new collapsible section in the item pane. The section appears in the side navigation and can have a header icon, action buttons, and fully custom HTML content rendered via lifecycle hooks.
+
+<ParamField path="options" type="object" required>
+  Configuration object for the section.
+
+  <Expandable title="options properties">
+    <ParamField path="paneID" type="string" required>
+      Unique identifier for the section. Must not conflict with Zotero's built-in pane IDs (`info`, `abstract`, `attachments`, `notes`, `attachment-info`, `attachment-annotations`, `libraries-collections`, `tags`, `related`). The final registered ID is namespaced with `pluginID`.
+    </ParamField>
+    <ParamField path="pluginID" type="string" required>
+      Your add-on's ID (e.g. `"my-plugin@example.com"`). Used to auto-remove the section when the plugin is disabled or removed.
+    </ParamField>
+    <ParamField path="header" type="object" required>
+      Section header configuration. The icon should be **16 × 16** px.
+
+      <Expandable title="header properties">
+        <ParamField path="l10nID" type="string" required>
+          Fluent (`data-l10n-id`) string ID for the header label. You must inject the corresponding `.ftl` file.
+        </ParamField>
+        <ParamField path="l10nArgs" type="string">
+          Optional `data-l10n-args` JSON string passed to the Fluent message.
+        </ParamField>
+        <ParamField path="icon" type="string" required>
+          URI of the icon shown in the section header (e.g. `chrome://my-plugin/content/icon16.svg`).
+        </ParamField>
+        <ParamField path="darkIcon" type="string">
+          URI of the icon to use in dark mode. Falls back to `icon` when omitted.
+        </ParamField>
+      </Expandable>
+    </ParamField>
+    <ParamField path="sidenav" type="object" required>
+      Side-navigation icon configuration. The icon should be **20 × 20** px.
+
+      <Expandable title="sidenav properties">
+        <ParamField path="l10nID" type="string" required>
+          Fluent string ID for the sidenav tooltip.
+        </ParamField>
+        <ParamField path="l10nArgs" type="string">
+          Optional Fluent args string.
+        </ParamField>
+        <ParamField path="icon" type="string" required>
+          URI of the sidenav icon.
+        </ParamField>
+        <ParamField path="darkIcon" type="string">
+          URI of the icon to use in dark mode.
+        </ParamField>
+        <ParamField path="orderable" type="boolean">
+          Whether the user can drag the sidenav icon to reorder the section. Defaults to `true`.
+        </ParamField>
+      </Expandable>
+    </ParamField>
+    <ParamField path="bodyXHTML" type="string">
+      Initial `innerHTML` for the section body. Defaults to an empty XUL-namespace container.
+    </ParamField>
+    <ParamField path="onInit" type="function(SectionInitHookArgs): void">
+      Called once when the section DOM is created. Use it to set up notifier callbacks or initialise data. **Do not render UI here.**
+
+      The `SectionInitHookArgs` object extends `SectionHookArgs` with an additional `refresh()` async method you can call to trigger a re-render from inside a notifier callback.
+    </ParamField>
+    <ParamField path="onDestroy" type="function(SectionBasicHookArgs): void">
+      Called when the section is destroyed. Use it to remove notifier callbacks and release resources. **Do not render UI here.**
+    </ParamField>
+    <ParamField path="onItemChange" type="function(SectionHookArgs): boolean">
+      Called when the currently selected item changes. Use `setEnabled` to show or hide the section based on item type. **Do not render UI here** — rendering happens in `onRender`.
+    </ParamField>
+    <ParamField path="onRender" type="function(SectionHookArgs): void" required>
+      Synchronous initial render. Create DOM elements and append them to `props.body`. If rendering is slow, keep this fast and defer heavy work to `onAsyncRender`.
+    </ParamField>
+    <ParamField path="onAsyncRender" type="function(SectionHookArgs): void | Promise<void>">
+      Asynchronous render hook called after `onRender`. Ideal for time-consuming work: compute the section height synchronously in `onRender`, then fill in actual content here.
+    </ParamField>
+    <ParamField path="onToggle" type="function(SectionHookArgs & { collapsed: boolean }): void">
+      Called when the section is collapsed or expanded. `props.collapsed` is `true` when the section is collapsing.
+    </ParamField>
+    <ParamField path="onSecondaryMenuItems" type="function(SectionHookArgs): object[]">
+      Return an array of menu-item descriptors to populate the section's secondary (⋯) context menu.
+    </ParamField>
+    <ParamField path="sectionButtons" type="SectionButton[]">
+      Action buttons shown in the section header. Also accepted as `buttons`.
+
+      <Expandable title="SectionButton properties">
+        <ParamField path="type" type="string" required>
+          Button identifier. Must be a valid DOM string and must not contain a comma. Used with `setSectionButtonStatus`.
+        </ParamField>
+        <ParamField path="icon" type="string" required>
+          URI of the button icon.
+        </ParamField>
+        <ParamField path="darkIcon" type="string">
+          URI of the dark-mode button icon. Falls back to `icon`.
+        </ParamField>
+        <ParamField path="l10nID" type="string">
+          Fluent ID for the button's tooltiptext.
+        </ParamField>
+        <ParamField path="onClick" type="function(SectionEventHookArgs): void" required>
+          Click handler. Receives full `SectionEventHookArgs` including the DOM `event`.
+        </ParamField>
+      </Expandable>
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ResponseField name="returns" type="string | false">
+  The registered (namespaced) pane ID on success — save this value to pass to `unregisterSection`. Returns `false` if validation fails or if the `paneID` conflicts with a built-in section.
+</ResponseField>
+
+---
+
+## unregisterSection(paneID)
+
+Removes a previously registered section from the item pane.
+
+<ParamField path="paneID" type="string" required>
+  The value returned by `registerSection()`.
+</ParamField>
+
+<ResponseField name="returns" type="boolean">
+  `true` if the section was found and removed; `false` otherwise.
+</ResponseField>
+
+---
+
+## registerInfoRow(options)
+
+Registers a custom labelled row inside the built-in Info section.
+
+<ParamField path="options" type="object" required>
+  Configuration for the info row.
+
+  <Expandable title="options properties">
+    <ParamField path="rowID" type="string" required>
+      Unique identifier for the row.
+    </ParamField>
+    <ParamField path="pluginID" type="string" required>
+      Your add-on's ID. Used for auto-removal on shutdown.
+    </ParamField>
+    <ParamField path="label" type="object" required>
+      Row label configuration.
+
+      <Expandable title="label properties">
+        <ParamField path="l10nID" type="string" required>
+          Fluent string ID for the row label.
+        </ParamField>
+      </Expandable>
+    </ParamField>
+    <ParamField path="position" type="string">
+      Where to insert the row. One of `"start"`, `"afterCreators"`, or `"end"`. Defaults to `"end"`.
+    </ParamField>
+    <ParamField path="multiline" type="boolean">
+      When `true`, the value field expands to multiple lines.
+    </ParamField>
+    <ParamField path="nowrap" type="boolean">
+      When `true`, value text is prevented from wrapping.
+    </ParamField>
+    <ParamField path="editable" type="boolean">
+      When `true`, the row renders as an editable input. Pair with `onSetData` to persist changes.
+    </ParamField>
+    <ParamField path="onGetData" type="function(InfoRowGetDataHookArgs): string" required>
+      Called whenever the row is rendered or refreshed. Return the string value to display.
+
+      <Expandable title="InfoRowGetDataHookArgs properties">
+        <ParamField path="rowID" type="string">The row's registered ID.</ParamField>
+        <ParamField path="item" type="Zotero.Item">The currently displayed item.</ParamField>
+        <ParamField path="tabType" type="string">Current tab type (`"library"` etc.).</ParamField>
+        <ParamField path="editable" type="boolean">Whether the pane is in edit mode.</ParamField>
+      </Expandable>
+    </ParamField>
+    <ParamField path="onSetData" type="function(InfoRowSetDataHookArgs): void">
+      Called after the user edits the field. Persist the new value here. Do not update the UI directly — the row will refresh automatically.
+
+      `InfoRowSetDataHookArgs` extends `InfoRowGetDataHookArgs` with a `value: string` property containing the new text.
+    </ParamField>
+    <ParamField path="onItemChange" type="function(InfoRowItemChangeHookArgs): void">
+      Called when the selected item changes. Use `setEnabled` and `setEditable` to update the row's state.
+
+      <Expandable title="InfoRowItemChangeHookArgs properties">
+        <ParamField path="rowID" type="string">The row's registered ID.</ParamField>
+        <ParamField path="item" type="Zotero.Item">The new item.</ParamField>
+        <ParamField path="tabType" type="string">Current tab type.</ParamField>
+        <ParamField path="editable" type="boolean">Whether the pane is in edit mode.</ParamField>
+        <ParamField path="setEnabled" type="function(boolean): void">Show or hide the row.</ParamField>
+        <ParamField path="setEditable" type="function(boolean): void">Override the row's editability.</ParamField>
+      </Expandable>
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ResponseField name="returns" type="string | false">
+  The registered (namespaced) row ID on success, or `false` on failure.
+</ResponseField>
+
+---
+
+## unregisterInfoRow(rowID)
+
+Removes a custom info row.
+
+<ParamField path="rowID" type="string" required>
+  The value returned by `registerInfoRow()`.
+</ParamField>
+
+<ResponseField name="returns" type="boolean">
+  `true` on success, `false` if the row was not found.
+</ResponseField>
+
+---
+
+## refreshInfoRow(rowID)
+
+Triggers a re-render of a custom info row without waiting for the next item-change event. Useful when your data source changes asynchronously.
+
+<ParamField path="rowID" type="string" required>
+  The value returned by `registerInfoRow()`.
+</ParamField>
+
+---
+
+## Hook arguments
+
+### SectionBasicHookArgs
+
+Passed to `onInit` and `onDestroy`.
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `paneID` | `string` | Registered pane ID |
+| `doc` | `Document` | Section's owner document |
+| `body` | `HTMLDivElement` | Section body element |
+
+### SectionHookArgs
+
+Passed to `onRender`, `onAsyncRender`, `onItemChange`, `onToggle`, and button `onClick` handlers.
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `paneID` | `string` | Registered pane ID |
+| `doc` | `Document` | Owner document |
+| `body` | `HTMLDivElement` | Section body |
+| `item` | `Zotero.Item` | Currently selected item |
+| `tabType` | `string` | Current tab type |
+| `editable` | `boolean` | Edit-mode flag |
+| `setL10nArgs(args)` | `function` | Update the header's Fluent args |
+| `setEnabled(enabled)` | `function` | Show (`true`) or hide (`false`) the section |
+| `setSectionSummary(text)` | `function` | Set the text shown in the collapsed header |
+| `setSectionButtonStatus(type, { hidden, disabled })` | `function` | Update a button's visibility or disabled state |
+
+<Tip>
+  `setSectionSummary` is ideal for showing a quick preview (like an item count) in the section header when it is collapsed, without the user needing to expand it.
+</Tip>
+
+---
+
+## Complete example
+
+```javascript
+// Register a custom "Reading Progress" section
+const sectionID = Zotero.ItemPaneManager.registerSection({
+  paneID: "reading-progress",
+  pluginID: "reading-tracker@example.com",
+
+  header: {
+    l10nID: "reading-tracker-header",
+    icon: "chrome://reading-tracker/content/icon16.svg",
+  },
+  sidenav: {
+    l10nID: "reading-tracker-sidenav",
+    icon: "chrome://reading-tracker/content/icon20.svg",
+  },
+
+  sectionButtons: [
+    {
+      type: "refresh",
+      icon: "chrome://reading-tracker/content/refresh.svg",
+      l10nID: "reading-tracker-refresh-button",
+      onClick: ({ paneID, item }) => {
+        Zotero.debug(`Refresh clicked for item ${item.id}`);
+      },
+    },
+  ],
+
+  onInit: ({ paneID, body, refresh }) => {
+    // Store the notifier ID on the body element so onDestroy can remove it
+    body._notifierID = Zotero.Notifier.registerObserver(
+      { notify: () => refresh() },
+      ["item"],
+      "reading-tracker"
+    );
+  },
+
+  onDestroy: ({ body }) => {
+    Zotero.Notifier.unregisterObserver(body._notifierID);
+  },
+
+  onItemChange: ({ item, setEnabled }) => {
+    // Only show the section for regular items (not attachments/notes)
+    setEnabled(item.isRegularItem());
+  },
+
+  onRender: ({ doc, body, item, setSectionSummary }) => {
+    body.innerHTML = "";
+
+    const progress = getReadingProgress(item); // your own helper
+    setSectionSummary(`${progress}% read`);
+
+    const bar = doc.createElement("div");
+    bar.className = "reading-progress-bar";
+    bar.style.width = `${progress}%`;
+    body.appendChild(bar);
+  },
+
+  onAsyncRender: async ({ body, item }) => {
+    // Load detailed notes asynchronously
+    const notes = await fetchNotes(item.id);
+    const list = body.ownerDocument.createElement("ul");
+    for (const note of notes) {
+      const li = list.ownerDocument.createElement("li");
+      li.textContent = note;
+      list.appendChild(li);
+    }
+    body.appendChild(list);
+  },
+});
+
+if (sectionID === false) {
+  Zotero.logError("Failed to register Reading Progress section.");
+}
+
+// Register a custom info row
+const rowID = Zotero.ItemPaneManager.registerInfoRow({
+  rowID: "impact-factor",
+  pluginID: "reading-tracker@example.com",
+  label: { l10nID: "reading-tracker-impact-factor" },
+  position: "afterCreators",
+  editable: false,
+
+  onGetData: ({ item }) => {
+    return item.getField("extra")
+      ?.match(/Impact Factor: ([\d.]+)/)?.[1] ?? "";
+  },
+
+  onItemChange: ({ item, setEnabled }) => {
+    setEnabled(item.itemType === "journalArticle");
+  },
+});
+
+// Later — clean up manually if needed (e.g. on settings change)
+if (sectionID) Zotero.ItemPaneManager.unregisterSection(sectionID);
+if (rowID) Zotero.ItemPaneManager.unregisterInfoRow(rowID);
+```

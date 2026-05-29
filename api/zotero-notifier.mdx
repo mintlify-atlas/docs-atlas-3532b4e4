@@ -1,0 +1,357 @@
+---
+title: "Zotero.Notifier — Event Notification System API"
+sidebarTitle: "Zotero.Notifier"
+description: "Subscribe to and fire Zotero's internal change events — item saves, collection moves, tag edits, sync completions — with priority-ordered observer callbacks."
+---
+
+`Zotero.Notifier` is the internal event bus that wires together Zotero's data layer, UI, and sync engine. Whenever items are added or removed, collections are renamed, tags are modified, or a sync cycle completes, the relevant subsystem calls `Zotero.Notifier.trigger()`. Your plugin registers an *observer* — an object with a `notify()` method — and Zotero calls that method in priority order every time a matching event fires. Observers can be scoped to specific event types to avoid unnecessary callbacks, and event notifications can be batched inside a *notifier transaction* so that multiple rapid changes are delivered as a single coalesced call.
+
+<Note>
+  Always call `Zotero.Notifier.unregisterObserver()` with the returned ID when your plugin is unloaded. Leaked observers continue to receive callbacks indefinitely and will hold references to closed windows.
+</Note>
+
+---
+
+## Event types
+
+The following string literals are valid values for the `type` parameter throughout this API.
+
+| Type | Description |
+|---|---|
+| `collection` | Library collections (folders) |
+| `search` | Saved searches |
+| `item` | Library items |
+| `file` | Attachment files |
+| `collection-item` | Membership of an item in a collection |
+| `item-tag` | Tag attached to an item |
+| `tag` | Tag records |
+| `setting` | Synced settings |
+| `group` | Group libraries |
+| `trash` | Items in the trash |
+| `relation` | Item relations |
+| `feed` | RSS/Atom feeds |
+| `feedItem` | Items inside a feed |
+| `sync` | Sync engine status |
+| `api-key` | API key changes |
+| `tab` | Reader tabs |
+| `itemtree` | Item list pane |
+| `itempane` | Item detail pane |
+| `infobox` | Info-box component |
+| `share` | Shared library |
+| `share-items` | Items in a shared library |
+| `bucket` | Storage buckets |
+
+---
+
+## Event names
+
+| Event | Applicable types |
+|---|---|
+| `add` | Most data types |
+| `modify` | Most data types |
+| `delete` | Most data types |
+| `trash` | `item` |
+| `untrash` | `item` |
+| `move` | `collection`, `collection-item` |
+| `remove` | `collection-item`, `item-tag` |
+| `refresh` | UI types (`itemtree`, `itempane`) |
+| `select` | `item`, `collection` |
+| `redraw` | UI types |
+
+---
+
+## `registerObserver()`
+
+Registers an observer object and returns an opaque string ID that you must retain to unregister later.
+
+```
+Zotero.Notifier.registerObserver(ref, types?, id?, priority?) → string
+```
+
+<ParamField path="ref" type="Object" required>
+  An object that **must** expose a `notify(event, type, ids, extraData)` method. The method may return a `Promise`; Zotero awaits it before calling the next observer.
+  
+  ```javascript
+  const observer = {
+    notify(event, type, ids, extraData) {
+      // handle event
+    }
+  };
+  ```
+</ParamField>
+
+<ParamField path="types" type="string | string[]">
+  One or more event type strings from the table above. If omitted, the observer receives notifications for **all** types. Providing a specific list improves performance.
+</ParamField>
+
+<ParamField path="id" type="string">
+  A human-readable label used in debug log output to identify this observer. Does not need to be unique — the returned hash is the true identifier.
+</ParamField>
+
+<ParamField path="priority" type="number">
+  Numeric execution priority. Lower numbers run first. Observers without a priority default to `100`. Use this to ensure your observer runs before or after built-in UI observers.
+</ParamField>
+
+<ResponseField name="string" type="string">
+  An opaque observer ID (e.g. `"myPlugin_Ab3x"`). Store this value — you need it to call `unregisterObserver()`.
+</ResponseField>
+
+```javascript
+const observerID = Zotero.Notifier.registerObserver(
+  {
+    notify(event, type, ids, extraData) {
+      if (event === "add" && type === "item") {
+        Zotero.debug(`New items added: ${ids.join(", ")}`);
+      }
+    }
+  },
+  ["item", "collection"],  // only care about items and collections
+  "myPlugin",              // label for debug logs
+  50                       // run before default-priority (100) observers
+);
+```
+
+---
+
+## `unregisterObserver()`
+
+Stops an observer from receiving further notifications and removes it from the internal registry.
+
+```
+Zotero.Notifier.unregisterObserver(observerID) → void
+```
+
+<ParamField path="observerID" type="string" required>
+  The ID string returned by `registerObserver()`.
+</ParamField>
+
+```javascript
+// Clean up when the plugin shuts down
+function onPluginShutdown() {
+  Zotero.Notifier.unregisterObserver(observerID);
+}
+```
+
+---
+
+## `trigger()`
+
+Fires an event immediately (or queues it inside an open notifier transaction). All registered observers whose type list includes `type` are called in priority order.
+
+```
+Zotero.Notifier.trigger(event, type, ids, extraData?, force?) → Promise<boolean>
+```
+
+<ParamField path="event" type="string" required>
+  The event name: `"add"`, `"modify"`, `"delete"`, `"trash"`, `"untrash"`, `"move"`, `"remove"`, `"refresh"`, `"select"`, etc.
+</ParamField>
+
+<ParamField path="type" type="string" required>
+  One of the registered type strings (see the event types table above). An unknown type throws an `Error`.
+</ParamField>
+
+<ParamField path="ids" type="number | string | Array" required>
+  A single ID or an array of IDs of the affected objects. IDs are typically integer item/collection/tag IDs.
+</ParamField>
+
+<ParamField path="extraData" type="Object">
+  Additional context keyed by object ID. For a single affected object you may also pass the context directly (not keyed). Event-level options (`autoSyncDelay`, `skipAutoSync`) are extracted automatically.
+  
+  ```javascript
+  // Per-ID extra data
+  extraData = { 42: { changed: { title: true } } }
+  
+  // Event-level option
+  extraData = { skipAutoSync: true }
+  ```
+</ParamField>
+
+<ParamField path="force" type="boolean">
+  If `true`, fires the event immediately even if a notifier transaction is currently open. Use with care — bypassing the queue can cause observers to see intermediate state.
+</ParamField>
+
+<ResponseField name="Promise<boolean>" type="Promise">
+  Resolves with `true` after all observers have been notified, or after the event has been queued into the active transaction.
+</ResponseField>
+
+```javascript
+// Signal that item 99 has been modified
+await Zotero.Notifier.trigger(
+  "modify",
+  "item",
+  [99],
+  { 99: { changed: { title: true, abstractNote: true } } }
+);
+
+// Signal a sync completion without triggering auto-sync
+await Zotero.Notifier.trigger(
+  "finish",
+  "sync",
+  [],
+  { skipAutoSync: true }
+);
+```
+
+---
+
+## `begin()` / `commit()` / `reset()`
+
+These three methods control *notifier transactions* — a mechanism for batching many rapid changes into a single coalesced notification delivered to observers. While a transaction is open, all `trigger()` calls queue their events rather than dispatching immediately. Calling `commit()` deduplicates and dispatches them in the canonical order.
+
+<Warning>
+  If `begin()` is called without a matching `commit()`, all subsequent notifications will be silently queued forever. Always call `commit()` from a `finally` block.
+</Warning>
+
+### `begin(transactionID?)`
+
+Opens a notifier transaction. All subsequent `trigger()` calls will be queued until `commit()` or `reset()` is called.
+
+<ParamField path="transactionID" type="string | true">
+  An optional identifier for the transaction. Defaults to `true`. The same ID must be passed to `commit()` / `reset()` for them to take effect.
+</ParamField>
+
+### `commit(queues?, transactionID?)`
+
+Dispatches all queued events to observers, deduplicating IDs and ordering notifications by canonical type/event priority.
+
+<ParamField path="queues" type="Zotero.Notifier.Queue | Zotero.Notifier.Queue[]">
+  One or more `Queue` objects to commit in place of the internal queue. If omitted, the default internal queue is used and then cleared.
+</ParamField>
+
+<ParamField path="transactionID" type="string | true">
+  Must match the value passed to `begin()`. Defaults to `true`.
+</ParamField>
+
+### `reset(transactionID?)`
+
+Clears the internal event queue and closes the transaction without firing any events. Used for error recovery.
+
+```javascript
+const txID = Zotero.Utilities.randomString();
+Zotero.Notifier.begin(txID);
+try {
+  await Zotero.DB.executeTransaction(async function () {
+    await Zotero.DB.queryAsync(
+      "UPDATE itemData SET value = ? WHERE itemID = ? AND fieldID = ?",
+      ["New Title", 42, 1]
+    );
+    Zotero.Notifier.queue("modify", "item", [42]);
+  });
+  await Zotero.Notifier.commit(undefined, txID);
+}
+catch (e) {
+  Zotero.Notifier.reset(txID);
+  throw e;
+}
+```
+
+---
+
+## `Zotero.Notifier.Queue`
+
+A `Queue` is a lightweight object that accumulates events independently of the main notifier transaction. Pass one or more queues to `commit()` when you want fine-grained control over when a set of changes is announced — for example, inside a complex sync operation with multiple phases.
+
+```javascript
+const queue = new Zotero.Notifier.Queue({ skipAutoSync: true });
+
+// Accumulate events into the queue without firing them
+Zotero.Notifier.queue("add",    "item",   [101, 102], {}, queue);
+Zotero.Notifier.queue("modify", "collection", [5],    {}, queue);
+
+// Commit the queue — events fire now, combined and deduplicated
+await Zotero.Notifier.commit(queue);
+```
+
+<ParamField path="options" type="Object">
+  Options attached to every event committed from this queue. Must be event-level options: `autoSyncDelay` or `skipAutoSync`.
+</ParamField>
+
+---
+
+## Observer `notify()` signature
+
+Every object passed to `registerObserver()` must implement:
+
+```javascript
+{
+  async notify(event, type, ids, extraData) {
+    // event     — e.g. "add", "modify", "delete"
+    // type      — e.g. "item", "collection", "tag"
+    // ids       — Array of affected object IDs
+    // extraData — Plain object with per-ID context and event-level options
+  }
+}
+```
+
+<ResponseField name="event" type="string">
+  The event that occurred.
+</ResponseField>
+
+<ResponseField name="type" type="string">
+  The category of objects affected.
+</ResponseField>
+
+<ResponseField name="ids" type="Array">
+  Deduplicated array of integer or string IDs for the affected objects.
+</ResponseField>
+
+<ResponseField name="extraData" type="Object">
+  Per-ID metadata keyed by ID string. May also contain top-level event-level keys such as `skipAutoSync`.
+</ResponseField>
+
+---
+
+## Complete example — watching items and collections
+
+```javascript
+// plugin.js — lifecycle hooks
+let _observerID;
+
+function onStartup() {
+  _observerID = Zotero.Notifier.registerObserver(
+    {
+      async notify(event, type, ids, extraData) {
+        if (type === "item") {
+          if (event === "add") {
+            for (const id of ids) {
+              const item = await Zotero.Items.getAsync(id);
+              if (item) {
+                Zotero.debug(`[MyPlugin] Item added: "${item.getField("title")}"`);
+              }
+            }
+          }
+          else if (event === "delete") {
+            Zotero.debug(`[MyPlugin] Items deleted: ${ids.join(", ")}`);
+          }
+        }
+
+        if (type === "collection" && event === "modify") {
+          Zotero.debug(`[MyPlugin] Collections modified: ${ids.join(", ")}`);
+        }
+      }
+    },
+    ["item", "collection"],
+    "MyPlugin"
+  );
+}
+
+function onShutdown() {
+  if (_observerID) {
+    Zotero.Notifier.unregisterObserver(_observerID);
+    _observerID = null;
+  }
+}
+```
+
+<Tip>
+  When `type` is `"item"` and `event` is `"modify"`, `extraData[id].changed` is an object whose keys are the field names that changed. Use this to avoid expensive processing when only irrelevant fields were updated.
+</Tip>
+
+## EVENT_LEVEL_OPTIONS
+
+Two special keys may be set at the top level of `extraData` to influence how the event affects Zotero's sync scheduler:
+
+| Option | Type | Effect |
+|---|---|---|
+| `autoSyncDelay` | `number` | Wait this many milliseconds before triggering an automatic sync after this event |
+| `skipAutoSync` | `boolean` | If `true`, do not schedule an automatic sync in response to this event |

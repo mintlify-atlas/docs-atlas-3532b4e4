@@ -1,0 +1,253 @@
+---
+title: "Zotero Build System: js-build and npm Scripts"
+sidebarTitle: "Build System"
+description: "How Zotero's custom Node.js pipeline transpiles JS/JSX with Babel, compiles SCSS, bundles npm packages, and wires everything into build/."
+---
+
+Zotero uses a custom Node.js build pipeline located in `js-build/` rather than a general-purpose bundler like Webpack or Vite. The system is tailored for Zotero's Mozilla-platform application model, where source files must be transformed and staged into a `build/` directory before the running application can load them. Understanding the pipeline helps you work efficiently and debug build failures quickly.
+
+## Overview of `js-build/`
+
+The `js-build/` directory contains a set of focused Node.js scripts, each responsible for one concern:
+
+| Script | Purpose |
+|---|---|
+| `build.js` | Orchestrates a full build: runs all tasks in parallel |
+| `watch.js` | Watches source files and incrementally rebuilds on change |
+| `js.js` | Babel transpilation of JS and JSX files |
+| `sass.js` | Dart Sass compilation of SCSS files |
+| `browserify.js` | Bundles select npm packages with Browserify |
+| `symlinks.js` | Creates symlinks from `build/` back to source |
+| `copy.js` | Copies files that cannot be symlinked (e.g. test data) |
+| `clean.js` | Removes all build output |
+| `config.js` | Central configuration: which files to compile, copy, or symlink |
+
+`build.js` imports them all and runs the tasks concurrently with `Promise.all()`, so a full build is as fast as the slowest individual task.
+
+## Configuration: `js-build/config.js`
+
+All file-routing decisions live in `config.js`. The key exports are:
+
+- **`dirs`** — Source directories whose `.js`/`.jsx` files are transpiled and whose other files are symlinked. Currently: `chrome`, `components`, `defaults`, `test`, `test/resource/chai`, `test/resource/mocha`.
+- **`symlinkDirs`** — Whole directory trees that are symlinked as-is (no transpilation): `chrome/content/zotero/xpcom/rdf`, `chrome/content/zotero/xpcom/translate/src`, `styles`, `translators`.
+- **`copyDirs`** — Directories that are copied rather than symlinked: `test/tests/data`. (The browser follows symlinks when loading test data, which can produce false-positive failures due to URI mismatches.)
+- **`symlinkFiles`** — A glob list of individual files from the repo root that are symlinked, including `chrome.manifest`, most of `resource/`, selected Ace Editor files, and the `version` file.
+- **`browserifyConfigs`** — npm packages to bundle for use inside the XUL environment (see below).
+- **`ignoreMask`** — Glob patterns excluded from all tasks (temp files, large vendored files, etc.).
+
+## JS/JSX Transpilation with Babel
+
+All `.js` and `.jsx` files under the `dirs` directories are processed by Babel before landing in `build/`. The Babel configuration is in `.babelrc`:
+
+```json
+{
+  "compact": false,
+  "retainLines": true,
+  "presets": [
+    "@babel/preset-react"
+  ],
+  "ignore": [
+    "chrome/content/zotero/include.js",
+    "chrome/content/zotero/xpcom/citeproc.js",
+    "chrome/content/ace/*",
+    "chrome/content/scaffold/templates/*",
+    "resource/react-virtualized.js",
+    "test/resource/*.js"
+  ],
+  "plugins": [
+    [
+      "transform-es2015-modules-commonjs",
+      {
+        "strictMode": false
+      }
+    ]
+  ]
+}
+```
+
+Two transforms do the heavy lifting:
+
+1. **`@babel/preset-react`** — Converts JSX syntax (`.jsx` files and inline JSX in `.js` files) to standard `React.createElement()` calls.
+2. **`transform-es2015-modules-commonjs`** — Converts ES module `import`/`export` statements to CommonJS `require()`/`module.exports`, which is what the Mozilla runtime expects. `strictMode` is disabled for compatibility with legacy code.
+
+`retainLines: true` keeps line numbers in compiled output aligned with source, which makes stack traces and debugger stepping easier.
+
+<Note>
+  Files listed in `ignore` are either vendored third-party libraries that must not be modified, or files that receive special patching in `babel-worker.js` outside of the normal Babel pipeline.
+</Note>
+
+## SCSS Compilation with Dart Sass
+
+Style sheets live in two places, both compiled by `sass.js` using the `sass` npm package (Dart Sass):
+
+```
+scss/**/*.scss
+chrome/skin/default/zotero/**/*.scss
+```
+
+Compiled CSS is written to the corresponding paths under `build/`. Platform-specific style overrides live in `scss/mac/`, `scss/win/`, and `scss/linux/`.
+
+To rebuild only styles:
+
+```bash
+npm run sass
+```
+
+## Browserify Bundles
+
+A small number of npm packages cannot be loaded natively in the XUL environment. The `browserify.js` script wraps these into self-contained UMD bundles using [Browserify](https://browserify.org/), then writes them into `build/`:
+
+| npm package | Output path | Standalone name |
+|---|---|---|
+| `react-select` | `resource/react-select.js` | `react-select` |
+| `url` | `resource/url.js` | `url` |
+| `sinon` | `test/resource/sinon.js` | `sinon` |
+
+`sinon` ends up in `test/resource/` because it is only needed by the test suite.
+
+## Symlinks
+
+For files that need no transformation — XUL templates, manifests, localization files, icons, and so on — the build system creates symlinks from `build/` pointing back to the source tree. This means edits to non-JS/SCSS source files are reflected immediately in the running application without any rebuild step.
+
+The `symlinkFiles` list in `config.js` uses globby patterns, including negation patterns (`!`) to exclude files that need special handling (Ace Editor workers, SingleFile, Monaco Editor workers, etc.), each of which has its own processing path.
+
+## npm Scripts Reference
+
+All scripts are run from the repository root.
+
+<CodeGroup>
+```bash build — full build
+npm run build
+```
+
+```bash clean-build — wipe then rebuild
+npm run clean-build
+```
+
+```bash start — build then watch
+npm start
+```
+
+```bash sass — SCSS only
+npm run sass
+```
+
+```bash js — JS/JSX only
+npm run js
+```
+
+```bash clean — remove build output
+npm run clean
+```
+</CodeGroup>
+
+### `npm start` vs `npm run build`
+
+<Tabs>
+  <Tab title="npm start (development)">
+    Runs `node ./js-build/build.js` followed by `node ./js-build/watch.js`. The watcher (powered by [chokidar](https://github.com/paulmillr/chokidar)) monitors source files and triggers incremental rebuilds on save. Use this while actively writing code.
+
+    ```bash
+    npm start
+    ```
+  </Tab>
+  <Tab title="npm run build (CI / one-shot)">
+    Runs `node ./js-build/build.js` once and exits. Use this in CI pipelines or when you need a fresh build without keeping a watcher process alive.
+
+    ```bash
+    npm run build
+    ```
+  </Tab>
+</Tabs>
+
+## What Gets Built Where
+
+```
+build/
+├── chrome/            # Transpiled JS/JSX + symlinked XUL, manifests, etc.
+│   └── content/
+│       └── zotero/
+│           ├── xpcom/       # Core business logic (compiled)
+│           └── components/  # React components (compiled)
+├── components/        # Top-level React component bundles (compiled)
+├── defaults/          # Preference defaults (compiled + symlinked)
+├── test/              # Test suite (compiled + symlinked)
+│   └── resource/
+│       └── sinon.js   # Browserified Sinon for tests
+├── resource/
+│   ├── react-select.js  # Browserified
+│   └── url.js           # Browserified
+├── scss/ → css        # Compiled CSS from Dart Sass
+└── chrome.manifest    # Symlink to source root
+```
+
+<Warning>
+  `build/` is entirely derived output. It is not committed to version control and is regenerated by the build system. Running `npm run clean` deletes it in full.
+</Warning>
+
+## ESLint Configuration and Code Style
+
+Linting uses ESLint v9's flat config format, defined in `eslint.config.mjs`. It extends `@zotero/eslint-config`, uses `@babel/eslint-parser` to understand JSX and modern syntax, and includes `eslint-plugin-react` and `eslint-plugin-react-hooks`.
+
+To lint a single file:
+
+```bash
+npx eslint chrome/content/zotero/xpcom/data/item.js
+```
+
+<Note>
+  The codebase is not fully linted yet. Focus linting effort on new or modified lines only — do not fix pre-existing lint warnings in files you are otherwise not touching.
+</Note>
+
+### Code Style Rules
+
+Zotero source code follows these conventions consistently. ESLint enforces many of them, but some are convention only:
+
+<AccordionGroup>
+  <Accordion title="Indentation: tabs, not spaces">
+    All indentation uses a single tab character per level. Blank lines are indented to match the surrounding indentation level.
+
+    ```js
+    function doSomething() {
+    	let value = 42;
+    	if (value) {
+    		// indented with tabs
+    	}
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="let instead of const">
+    Use `let` for all variable declarations. Reserve `const` only for true scalar constants:
+
+    ```js
+    // Correct
+    let items = [];
+    const MAX_RETRIES = 3;
+
+    // Avoid
+    const items = [];
+    ```
+  </Accordion>
+
+  <Accordion title="No cuddled braces">
+    Opening braces go on the same line as the statement. `else`, `catch`, `finally`, and similar keywords go on their own line — not cuddled after the closing brace of the previous block:
+
+    ```js
+    if (condition) {
+    	doThis();
+    }
+    else {
+    	doThat();
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="Two hyphens in comments">
+    Use `--` (two hyphens) in comments instead of an em dash (`—`):
+
+    ```js
+    // Retry on network error -- see bug 12345
+    ```
+  </Accordion>
+</AccordionGroup>

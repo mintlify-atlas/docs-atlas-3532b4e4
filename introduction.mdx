@@ -1,0 +1,121 @@
+---
+title: "Zotero Developer Docs: Build, Extend, and Integrate"
+sidebarTitle: "Introduction"
+description: "Everything developers need to build Zotero plugins, query the local HTTP API, contribute to the codebase, or understand the data model and sync architecture."
+---
+
+Zotero is a free, open-source research management application built on Mozilla technology. It runs as a XUL/XHTML application on the same platform that powers Firefox — not Electron, not a web app — giving it deep OS integration, a rich XPCOM component model, and access to the full suite of Mozilla APIs. Users rely on Zotero to collect research from the web, organize it into libraries and collections, annotate PDFs and EPUBs, generate citations in thousands of styles, and sync everything across devices via `api.zotero.org`. This documentation site is written for **developers**: whether you are building a plugin, automating Zotero through its local HTTP API, writing a web translator, or contributing code upstream, you will find the reference material you need here.
+
+## Who this is for
+
+<CardGroup cols={2}>
+  <Card title="Plugin Authors" icon="puzzle-piece" href="/plugins/overview">
+    Build first-class extensions using Zotero's Firefox Add-on Manager bootstrap API. Add menu items, custom item-pane sections, new columns, and preference panes — all without forking the app.
+  </Card>
+  <Card title="Local API Consumers" icon="server" href="/local-api/overview">
+    Zotero exposes a REST-like HTTP API on `localhost:23119` for browser connectors and third-party tools. Read and write items, trigger sync, and query the library without touching the database directly.
+  </Card>
+  <Card title="Translator Authors" icon="arrow-right-arrow-left" href="/concepts/translators">
+    Zotero ships with 760+ web translators that scrape metadata from journal sites, library catalogs, and databases. Learn how the translation framework works and how to test translators with Scaffold.
+  </Card>
+  <Card title="Core Contributors" icon="code-branch" href="/building/setup">
+    Understand the full stack — XPCOM modules, the ORM-like data model, the SQLite layer, the sync engine, and the React/XUL hybrid UI — so you can navigate and modify the codebase with confidence.
+  </Card>
+</CardGroup>
+
+## Developer surfaces at a glance
+
+Zotero exposes several distinct integration points. Understanding which one fits your use case will save you significant time.
+
+<Tabs>
+  <Tab title="Plugin API">
+    Plugins live in the Firefox Add-on Manager and are packaged as `.xpi` files (zip archives). A `bootstrap.js` entry point exports four lifecycle hooks — `startup`, `shutdown`, `onMainWindowLoad`, and `onMainWindowUnload` — that Zotero calls at the appropriate times.
+
+    Inside those hooks you have full access to the `Zotero` global namespace, including:
+
+    - **`Zotero.MenuManager`** — register menu items in any menubar, context menu, or toolbar target
+    - **`Zotero.ItemPaneManager`** — add custom sections to the item detail pane
+    - **`Zotero.ItemTreeManager`** — add columns to the item list
+    - **`Zotero.PreferencePanes`** — register a preferences panel
+
+    See the [Quickstart](/quickstart) for a working bootstrap plugin skeleton.
+  </Tab>
+  <Tab title="Local HTTP API">
+    When Zotero is running it starts an HTTP server on `localhost:23119`. This is the same endpoint the browser connector uses. You can call it from any language:
+
+    ```bash
+    # Check whether Zotero is running
+    curl http://localhost:23119/
+
+    # Retrieve all items in the library
+    curl http://localhost:23119/zotero/items
+
+    # Trigger a sync
+    curl -X POST http://localhost:23119/zotero/sync
+    ```
+
+    The server is implemented in `chrome/content/zotero/xpcom/server/` and routes requests through `Zotero.Server`.
+  </Tab>
+  <Tab title="Zotero Web API">
+    The cloud API at `https://api.zotero.org/` (version 3) is a fully documented REST API for reading and writing to synced libraries. It is separate from the local HTTP API and does not require the desktop app to be running. The desktop app itself uses this API through `syncAPIClient.js` during sync operations.
+  </Tab>
+  <Tab title="Data Model (in-process)">
+    If you are writing a plugin or contributing to core, you interact with data through the ORM-like classes in `chrome/content/zotero/xpcom/data/`:
+
+    ```javascript
+    // Create and save a new book item
+    let item = new Zotero.Item('book');
+    item.setField('title', 'Structure and Interpretation of Computer Programs');
+    item.setCreator(0, { firstName: 'Harold', lastName: 'Abelson', creatorType: 'author' });
+    await item.saveTx();
+    ```
+
+    All persistence is asynchronous and goes through `Zotero.DB.executeTransaction()` under the hood.
+  </Tab>
+</Tabs>
+
+## Key concepts
+
+Before diving into a specific surface, a few concepts appear throughout the entire codebase and documentation.
+
+<AccordionGroup>
+  <Accordion title="The Zotero global namespace">
+    All core XPCOM modules are loaded sequentially by `chrome/content/zotero/zotero.mjs` and attached to the single global `Zotero` object. There are no ES module exports for core code. This means `Zotero.Items`, `Zotero.Collections`, `Zotero.Sync.Runner`, `Zotero.DB`, and hundreds of other objects are available anywhere in the application — and in your plugin — without any import.
+  </Accordion>
+  <Accordion title="Async everywhere">
+    Zotero is fully async/await throughout. Database queries (`Zotero.DB.queryAsync`), item saves (`item.saveTx()`), network calls, and file I/O all return Promises. The build still uses a Bluebird shim for legacy reasons, but modern code uses native `async`/`await`.
+  </Accordion>
+  <Accordion title="Mozilla platform APIs">
+    Because Zotero runs on the Mozilla platform, a set of privileged globals are available in all XPCOM code: `Cc`, `Ci`, `Cu`, `Cr`, `Services`, `ChromeUtils`, `IOUtils`, `PathUtils`, and more. These are the same APIs Firefox extensions use and are not available in ordinary web content.
+  </Accordion>
+  <Accordion title="Build output vs. source">
+    The running application reads files from the `build/` directory, not directly from source. Running `npm run build` transpiles JSX, compiles SCSS, and browserifies npm packages into `build/`. During development, `npm start` runs a build then starts the file watcher so changes are picked up automatically.
+  </Accordion>
+</AccordionGroup>
+
+## Explore the docs
+
+<CardGroup cols={3}>
+  <Card title="Architecture" icon="layer-group" href="/architecture">
+    A complete map of every layer: XPCOM modules, data model, SQLite, sync engine, HTTP server, UI, build system, and submodules.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Clone the repo, install dependencies, build, and ship your first working plugin in under 30 minutes.
+  </Card>
+  <Card title="Plugin API" icon="puzzle-piece" href="/plugins/overview">
+    Reference for MenuManager, ItemPaneManager, ItemTreeManager, and the full bootstrap lifecycle.
+  </Card>
+  <Card title="Data Model" icon="database" href="/concepts/data-model">
+    Zotero.Item, Zotero.Collection, Zotero.Library, saveTx(), and the plural manager classes.
+  </Card>
+  <Card title="Local HTTP API" icon="network-wired" href="/local-api/overview">
+    Endpoints, authentication, and examples for `localhost:23119`.
+  </Card>
+  <Card title="Translators" icon="globe" href="/concepts/translators">
+    How the translation framework works, the Scaffold IDE, and translator metadata format.
+  </Card>
+</CardGroup>
+
+<Note>
+  Zotero does not use GitHub Issues for bug reports or feature requests. Post all such requests to the [Zotero Forums](https://forums.zotero.org). Confirmed bugs are tracked internally by the core team.
+</Note>

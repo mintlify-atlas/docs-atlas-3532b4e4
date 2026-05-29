@@ -1,0 +1,329 @@
+---
+title: "Zotero.Library — Library and Registry API Reference"
+sidebarTitle: "Library"
+description: "API reference for Zotero.Library and Zotero.Libraries, covering user and group library properties, editability, sync metadata, and content queries."
+---
+
+`Zotero.Library` is the base class for every library in Zotero — the personal "My Library" as well as shared group libraries. Each library object carries metadata about ownership, editability, and sync state, and acts as a container for items, collections, and saved searches. All loaded library objects are managed by the `Zotero.Libraries` registry singleton, which provides lookup, enumeration, and access to the user's own library.
+
+## Constructor
+
+```javascript
+new Zotero.Library(params?)
+```
+
+In normal usage you do not instantiate `Zotero.Library` directly; instead, libraries are created by dedicated subclass constructors (`Zotero.Group`, `Zotero.Feed`) or loaded from the database by `Zotero.Libraries.init()`. The constructor accepts initial property values and returns a `Proxy` that disables access to a deleted library's properties (except `libraryID`, `id`, and `name`).
+
+<ParamField path="params" type="Object" optional>
+  Initialisation object. Supported keys:
+
+  - `libraryType` (`string`) — `'user'`, `'group'`, or `'feed'`
+  - `editable` (`boolean`) — whether the library's items can be edited
+  - `filesEditable` (`boolean`) — whether attachment files can be modified
+  - `libraryVersion` (`integer`) — last-seen server version number
+  - `storageVersion` (`integer`) — last-seen file-storage version number
+  - `lastSync` (`Date | null`) — date of last successful sync
+  - `archived` (`boolean`) — whether the library is archived
+</ParamField>
+
+---
+
+## Properties
+
+<ResponseField name="id" type="integer">
+  Alias for `libraryID`. Read-only; the library ID cannot be changed after it
+  is set.
+</ResponseField>
+
+<ResponseField name="libraryID" type="integer">
+  Database primary key for this library. Read-only. The user library always has
+  `libraryID === Zotero.Libraries.userLibraryID`.
+</ResponseField>
+
+<ResponseField name="libraryType" type="string">
+  Library type string: `'user'` for My Library, `'group'` for group libraries,
+  or `'feed'` for RSS feed libraries. Setting an invalid type throws immediately.
+</ResponseField>
+
+<ResponseField name="libraryTypeID" type="integer">
+  Type-specific numeric identifier: the Zotero user ID for user libraries, or
+  the group ID for group libraries. Computed from the Zotero account data;
+  throws for unrecognised library types.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  Human-readable display name. For user libraries this returns the localised
+  string `"My Library"`. Group and feed subclasses provide their own name
+  implementations.
+</ResponseField>
+
+<ResponseField name="editable" type="boolean">
+  Whether the library's items, collections, and searches can be modified by the
+  current user. Setting to `false` also sets `filesEditable` to `false`.
+</ResponseField>
+
+<ResponseField name="filesEditable" type="boolean">
+  Whether attachment files in this library can be added, removed, or replaced.
+  Always `false` when `editable` is `false`.
+</ResponseField>
+
+<ResponseField name="libraryVersion" type="integer">
+  The last-seen server version number for this library, used by the sync engine
+  to detect remote changes. Gettable and settable.
+</ResponseField>
+
+<ResponseField name="storageVersion" type="integer">
+  The last-seen file-storage version for this library (separate from the item
+  version). Used to track attachment sync state.
+</ResponseField>
+
+<ResponseField name="lastSync" type="Date | null">
+  Date of the most recent successful sync for this library, or `null` if it has
+  never synced. Read-only; updated by the sync engine.
+</ResponseField>
+
+<ResponseField name="isGroup" type="boolean">
+  Computed convenience property; `true` when `libraryType === 'group'`.
+  Read-only.
+</ResponseField>
+
+<ResponseField name="hasTrash" type="boolean">
+  `true` for all standard library types (user and group). Read-only; defined as
+  a prototype constant.
+</ResponseField>
+
+<ResponseField name="allowsLinkedFiles" type="boolean">
+  `true` for user libraries (linked files are allowed). Group libraries
+  typically return `false`. Read-only prototype constant.
+</ResponseField>
+
+<ResponseField name="syncable" type="boolean">
+  `true` for all library types except `'feed'`. Read-only computed property.
+</ResponseField>
+
+<ResponseField name="archived" type="boolean">
+  `true` when the library has been archived (hidden from the main pane). Only
+  non-editable libraries may be archived; attempting to archive an editable
+  library throws.
+</ResponseField>
+
+---
+
+## Content Query Methods
+
+### `hasCollections()`
+
+Returns whether the library contains at least one collection, using a cached
+value loaded at startup.
+
+<ResponseField name="returns" type="boolean">
+  `true` if the library has one or more collections. Throws
+  `"Collection data has not been loaded"` if the cache is uninitialised.
+</ResponseField>
+
+### `updateCollections()`
+
+Async. Refreshes the `hasCollections` cache by querying the database.
+
+<ResponseField name="returns" type="Promise<void>">
+  Resolves after the cache has been updated.
+</ResponseField>
+
+### `hasSearches()`
+
+Returns whether the library contains at least one saved search, using a cached
+value.
+
+<ResponseField name="returns" type="boolean">
+  `true` if the library has one or more saved searches. Throws if the cache is
+  uninitialised.
+</ResponseField>
+
+### `updateSearches()`
+
+Async. Refreshes the `hasSearches` cache by querying the database.
+
+<ResponseField name="returns" type="Promise<void>">
+  Resolves after the cache has been updated.
+</ResponseField>
+
+### `hasItems()`
+
+Async. Queries the database to check whether the library contains any items.
+
+<ResponseField name="returns" type="Promise<boolean>">
+  Resolves with `true` if the library has at least one item. The user library
+  excludes legacy Quick Start Guide items from the count.
+</ResponseField>
+
+### `hasItem(item)`
+
+Synchronously checks whether a specific item belongs to this library.
+
+<ParamField path="item" type="Zotero.Item" required>
+  Must be a `Zotero.Item` instance; passing anything else throws.
+</ParamField>
+
+<ResponseField name="returns" type="boolean">
+  `true` when `item.libraryID === this.libraryID`.
+</ResponseField>
+
+### `isChildObjectAllowed(type)`
+
+Checks whether the library type permits a given child-object type.
+
+<ParamField path="type" type="string" required>
+  One of `'item'`, `'collection'`, or `'search'`.
+</ParamField>
+
+<ResponseField name="returns" type="boolean">
+  `true` if the library can contain objects of that type.
+</ResponseField>
+
+---
+
+## Persistence Methods
+
+### `saveTx(options?)`
+
+Async. Wraps `save()` in a database transaction. The standard way to persist
+library property changes.
+
+<ParamField path="options" type="Object" optional>
+  - `skipSelect` (`boolean`) — suppress the notifier select event after save.
+  - `transactionOptions` (`Object`) — forwarded to `Zotero.DB.executeTransaction()`.
+</ParamField>
+
+<ResponseField name="returns" type="Promise<void>">
+  Resolves after the transaction commits. Rejects with a validation error if
+  required properties (`editable`, `filesEditable`) are not set.
+</ResponseField>
+
+<Warning>
+  Both `editable` and `filesEditable` must be explicitly set before calling
+  `saveTx()` on a new library. Omitting either throws during the pre-save check.
+</Warning>
+
+---
+
+## Serialisation Methods
+
+### `toResponseJSON(options?)`
+
+Serialises the library to a Zotero Web API response object, including `type`,
+`id`, `name`, and `links`.
+
+<ParamField path="options" type="Object" optional>
+  - `apiURL` (`string`) — base URL to use when constructing `links.self.href`.
+</ParamField>
+
+<ResponseField name="returns" type="Object">
+  Plain object suitable for inclusion in Zotero Web API responses.
+</ResponseField>
+
+---
+
+## The `Zotero.Libraries` Registry
+
+`Zotero.Libraries` is the global singleton that caches and provides access to
+all loaded library objects. Libraries are loaded at startup via `init()` and
+remain in the cache for the lifetime of the Zotero session.
+
+### `Zotero.Libraries.get(libraryID)`
+
+Retrieves a loaded library by its database ID.
+
+<ParamField path="libraryID" type="integer" required>
+  The database primary key of the library to retrieve.
+</ParamField>
+
+<ResponseField name="returns" type="Zotero.Library | false">
+  The matching library object, or `false` if no library with that ID is
+  registered.
+</ResponseField>
+
+### `Zotero.Libraries.getAll()`
+
+Returns all loaded libraries sorted so that My Library comes first, followed by
+other libraries in locale-alphabetical order by name.
+
+<ResponseField name="returns" type="Zotero.Library[]">
+  Array of all registered library objects.
+</ResponseField>
+
+### `Zotero.Libraries.exists(libraryID)`
+
+<ParamField path="libraryID" type="integer" required>
+  Library ID to check.
+</ParamField>
+
+<ResponseField name="returns" type="boolean">
+  `true` if a library with that ID is in the cache.
+</ResponseField>
+
+### `Zotero.Libraries.userLibraryID`
+
+Read-only property containing the numeric `libraryID` of the signed-in user's
+personal "My Library". Throws `"Library data not yet loaded"` if accessed
+before `Zotero.Libraries.init()` has completed.
+
+<ResponseField name="type" type="integer">
+  Database ID of the user library.
+</ResponseField>
+
+### `Zotero.Libraries.userLibrary`
+
+Computed property returning the `Zotero.Library` instance for the user's
+personal library.
+
+<ResponseField name="type" type="Zotero.Library">
+  The user library object.
+</ResponseField>
+
+---
+
+## Realistic Usage Example
+
+```javascript
+// Log a summary of every library, then iterate its items
+async function auditLibraries() {
+  const libraries = Zotero.Libraries.getAll();
+
+  for (const lib of libraries) {
+    const typeLabel = lib.isGroup ? 'Group' : 'Personal';
+    const editLabel = lib.editable ? 'editable' : 'read-only';
+
+    Zotero.debug(
+      `[${typeLabel}] "${lib.name}" (id=${lib.libraryID}, ${editLabel}, ` +
+      `synced v${lib.libraryVersion})`
+    );
+
+    // Asynchronously check item count
+    const hasAny = await lib.hasItems();
+    if (!hasAny) {
+      Zotero.debug(`  → Library is empty, skipping`);
+      continue;
+    }
+
+    const items = await Zotero.Items.getAll(lib.libraryID, true);
+    Zotero.debug(`  → ${items.length} top-level items`);
+  }
+}
+
+// Access the user library directly
+const myLib = Zotero.Libraries.userLibrary;
+Zotero.debug(`User library version: ${myLib.libraryVersion}`);
+```
+
+<Tip>
+  Use `Zotero.Libraries.userLibraryID` as the default `libraryID` when creating
+  new items or collections without an explicit target, rather than hard-coding
+  `1`. The user library ID can vary across installations.
+</Tip>
+
+<Note>
+  Group library objects are instances of `Zotero.Group`, which extends
+  `Zotero.Library`. All properties and methods described here are available on
+  group libraries; `isGroup` returns `true` and `name` is provided by the
+  `Zotero.Group` subclass.
+</Note>

@@ -1,0 +1,228 @@
+---
+title: "Adding Custom Columns to the Zotero Item Tree"
+sidebarTitle: "Item Tree"
+description: "Use Zotero.ItemTreeManager.registerColumn() to add sortable columns to the items list, with a custom data provider or renderCell function for full HTML control."
+---
+
+The item tree is the central items list in the Zotero main window, showing columns such as Title, Author, Year, and Journal. Plugins can register additional columns using `Zotero.ItemTreeManager.registerColumn()`. Each column has a `dataKey`, a header label, and either a `dataProvider` function that returns display text or a `renderCell` function for full HTML control over each cell.
+
+<Note>
+  The `dataKey` you pass to `registerColumn` is automatically namespaced with your `pluginID` to prevent conflicts. The function returns the final namespaced key — store it if you need to unregister the column later.
+</Note>
+
+## Registering a column
+
+```javascript
+const registeredDataKey = Zotero.ItemTreeManager.registerColumn(option);
+```
+
+Returns the namespaced `dataKey` string on success, or `false` if validation fails.
+
+### Required options
+
+<ParamField path="dataKey" type="string" required>
+  A short identifier for the column, unique within your plugin. The final key will be prefixed with your plugin ID after registration, e.g. `my-plugin@example.com-wordCount`. Use the returned value for unregistration.
+</ParamField>
+
+<ParamField path="label" type="string" required>
+  The column header text. Can be a plain string or a Fluent message ID — Zotero resolves Fluent IDs automatically.
+</ParamField>
+
+<ParamField path="pluginID" type="string" required>
+  Your plugin's extension ID. Used to auto-remove the column when the plugin is disabled or uninstalled.
+</ParamField>
+
+### Optional options
+
+<ParamField path="enabledTreeIDs" type="string[]">
+  An array of tree IDs where the column should appear. Defaults to `["main"]` if not set. Use `["*"]` to enable in all item trees (main library, feeds, etc.). The `"main"` value refers to the primary library item tree.
+</ParamField>
+
+<ParamField path="sortReverse" type="boolean">
+  When `true`, the column sorts in ascending order by default (rather than the usual descending-first). Default: `false`.
+</ParamField>
+
+<ParamField path="flex" type="number">
+  Flex ratio for how much space the column takes when added to the tree. Default: `1`. Set to `0` to use a fixed width instead.
+</ParamField>
+
+<ParamField path="width" type="string">
+  A fixed pixel width for the column, e.g. `"100"`. Overrides `flex` when set.
+</ParamField>
+
+<ParamField path="fixedWidth" type="boolean">
+  When `true`, the user cannot resize the column by dragging its header edge. Default: `false`.
+</ParamField>
+
+<ParamField path="staticWidth" type="boolean">
+  When `true`, the column width does not change proportionally when the overall tree width changes. Default: `false`.
+</ParamField>
+
+<ParamField path="minWidth" type="number">
+  Override the default minimum column width (20 px) for drag-resize. Value is in pixels.
+</ParamField>
+
+<ParamField path="iconLabel" type="object">
+  A React component to use as the column header instead of text. Overridden by `iconPath` and `htmlLabel`.
+</ParamField>
+
+<ParamField path="iconPath" type="string">
+  Path to an icon to display in the column header. Overrides `iconLabel`.
+</ParamField>
+
+<ParamField path="htmlLabel" type="string | React.Component">
+  An HTML string or React component for the column header. Overrides both `iconLabel` and `label`. Example: `'<span style="color:red">Custom</span>'`.
+</ParamField>
+
+<ParamField path="showInColumnPicker" type="boolean">
+  Whether to list the column in the column picker dropdown. Default: `true`.
+</ParamField>
+
+<ParamField path="columnPickerSubMenu" type="boolean">
+  When `true`, the column appears under a "More Columns" submenu in the column picker rather than at the top level. Default: `false`.
+</ParamField>
+
+<ParamField path="dataProvider" type="function">
+  A function `(item: Zotero.Item, dataKey: string) => string` that returns the text to display in each cell. Called for every row whenever the tree renders. Must return a string. If an error is thrown, an empty string is used as the fallback.
+</ParamField>
+
+<ParamField path="renderCell" type="function">
+  A function `(index: number, data: string, column: object, isFirstColumn: boolean, doc: Document) => HTMLElement` that returns a fully constructed DOM element for the cell. Use this for custom icons, colors, or multi-element layouts. Overrides the default text rendering. If an error is thrown, `null` is used as the fallback (the cell is empty).
+</ParamField>
+
+<ParamField path="zoteroPersist" type="string[]">
+  An array of column property names to persist across Zotero restarts, e.g. `['width', 'hidden', 'sortDirection']`.
+</ParamField>
+
+<ParamField path="noPadding" type="boolean">
+  Set to `true` for columns whose padding is removed in the stylesheet.
+</ParamField>
+
+## dataProvider
+
+The `dataProvider` function is the simplest way to supply column data. It receives the `Zotero.Item` for each row and the column's `dataKey`, and must return a string:
+
+```javascript
+dataProvider: (item, dataKey) => {
+  // Return empty string for items that don't have an abstract
+  let abstract = item.getField('abstractNote') || '';
+  let words = abstract.trim().split(/\s+/).filter(Boolean);
+  return words.length > 0 ? words.length.toString() : '';
+},
+```
+
+<Warning>
+  `dataProvider` must return a **string**, not a number or other type. Returning a non-string value may cause display issues.
+</Warning>
+
+## renderCell
+
+For full control over cell appearance, supply a `renderCell` function. It receives the row index, the data string from `dataProvider` (or an empty string if no provider is set), the column options object, a boolean indicating whether this is the first column, and the `Document`:
+
+```javascript
+renderCell: (index, data, column, isFirstColumn, doc) => {
+  let cell = doc.createElement('span');
+  cell.className = `cell ${column.className}`;
+
+  if (!data || data === '0') {
+    cell.textContent = '—';
+    cell.style.color = 'var(--fill-tertiary)';
+  }
+  else {
+    cell.textContent = data;
+    let count = parseInt(data, 10);
+    if (count > 5000) {
+      cell.style.fontWeight = 'bold';
+    }
+  }
+
+  return cell;
+},
+```
+
+<Tip>
+  Always apply `column.className` to the root element of your rendered cell. This class carries styling for text alignment, padding, and density that Zotero applies to all columns.
+</Tip>
+
+## enabledTreeIDs
+
+By default, a registered column appears only in the main library item tree (`"main"`). Use `enabledTreeIDs` to control where it appears:
+
+```javascript
+// Only in the main tree (default)
+enabledTreeIDs: ['main'],
+
+// In both main and feed trees
+enabledTreeIDs: ['main', 'feed'],
+
+// In every item tree in Zotero
+enabledTreeIDs: ['*'],
+```
+
+## Unregistering a column
+
+```javascript
+Zotero.ItemTreeManager.unregisterColumn(registeredDataKey)
+```
+
+Pass the value returned by `registerColumn`. Returns `true` on success, `false` if not found. You do not need to call this in `shutdown` — Zotero removes your columns automatically when the plugin shuts down.
+
+## Complete example: word count column
+
+The following plugin registers a "Word Count" column that counts the words in an item's abstract and uses a custom cell renderer to highlight long abstracts:
+
+```javascript
+function startup(data, reason) {
+  let columnKey = Zotero.ItemTreeManager.registerColumn({
+    dataKey: 'abstractWordCount',
+    label: 'Word Count',
+    pluginID: data.id,
+    enabledTreeIDs: ['main'],
+    width: '80',
+    fixedWidth: false,
+    staticWidth: true,
+    minWidth: 40,
+    showInColumnPicker: true,
+    columnPickerSubMenu: true,
+    zoteroPersist: ['width', 'hidden', 'sortDirection'],
+
+    dataProvider: (item, dataKey) => {
+      let abstract = item.getField('abstractNote') || '';
+      let words = abstract.trim().split(/\s+/).filter(Boolean);
+      return words.length.toString();
+    },
+
+    renderCell: (index, data, column, isFirstColumn, doc) => {
+      let cell = doc.createElement('span');
+      cell.className = `cell ${column.className}`;
+
+      let count = parseInt(data, 10) || 0;
+      cell.textContent = count > 0 ? count.toString() : '—';
+
+      // Highlight items with more than 500 words
+      if (count > 500) {
+        cell.style.color = 'var(--accent-blue)';
+      }
+      return cell;
+    },
+  });
+
+  // Store the returned key for manual unregistration if needed
+  data._columnKey = columnKey;
+}
+```
+
+### Minimal example
+
+For a simple text column with no custom rendering:
+
+```javascript
+Zotero.ItemTreeManager.registerColumn({
+  dataKey: 'rtitle',
+  label: 'Reversed Title',
+  pluginID: 'my-plugin@example.com',
+  dataProvider: (item, dataKey) => {
+    return item.getField('title').split('').reverse().join('');
+  },
+});
+```

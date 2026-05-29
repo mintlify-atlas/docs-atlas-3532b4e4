@@ -1,0 +1,251 @@
+---
+title: "Adding Custom Sections to the Zotero Item Pane"
+sidebarTitle: "Item Pane"
+description: "Use Zotero.ItemPaneManager.registerSection() to add collapsible sections to the item details panel, with lifecycle hooks, buttons, and section state utilities."
+---
+
+The item pane is the right-hand panel in the Zotero main window that shows details about the currently selected item — fields like title and author, attachments, notes, tags, and related items. Plugins can add their own collapsible sections to this panel using `Zotero.ItemPaneManager.registerSection()`. Each section gets a header with an icon and label, an optional sidenav button, optional action buttons in the header, and full control over its rendered body through a set of lifecycle hooks.
+
+## Registering a section
+
+```javascript
+Zotero.ItemPaneManager.registerSection(options)
+```
+
+Returns the registered `paneID` string on success, or `false` if the options fail validation. The `paneID` is namespaced with the plugin ID internally, so you can use short names without worrying about conflicts.
+
+### Required options
+
+<ParamField path="paneID" type="string" required>
+  A unique identifier for this section within your plugin. Must not conflict with Zotero's built-in pane IDs: `info`, `abstract`, `attachments`, `notes`, `attachment-info`, `attachment-annotations`, `libraries-collections`, `tags`, or `related`.
+</ParamField>
+
+<ParamField path="pluginID" type="string" required>
+  Your plugin's extension ID (the value from `data.id` in `startup`). Used to automatically remove the section when your plugin is disabled or uninstalled.
+</ParamField>
+
+<ParamField path="header" type="object" required>
+  Configuration for the section header that appears in the item pane. Must contain:
+  - **`l10nID`** (`string`, required) — a Fluent message ID for the header label
+  - **`icon`** (`string`, required) — URI to a 16×16 icon (SVG recommended)
+  - **`l10nArgs`** (`string`, optional) — JSON-encoded Fluent arguments
+  - **`darkIcon`** (`string`, optional) — icon URI for dark mode; falls back to `icon`
+</ParamField>
+
+<ParamField path="sidenav" type="object" required>
+  Configuration for the sidenav button that lets users jump to this section. Must contain:
+  - **`l10nID`** (`string`, required) — a Fluent message ID for the button tooltip
+  - **`icon`** (`string`, required) — URI to a 20×20 icon (SVG recommended)
+  - **`l10nArgs`** (`string`, optional) — JSON-encoded Fluent arguments
+  - **`darkIcon`** (`string`, optional) — icon URI for dark mode
+  - **`orderable`** (`boolean`, optional) — whether the user can reorder this section in the sidenav (default `true`)
+</ParamField>
+
+<ParamField path="onRender" type="function" required>
+  Synchronous render hook. Called whenever the section needs to display updated content. Must **not** be `async`. Create DOM elements and append them to `props.body`. See [Hook arguments](#hook-arguments) below.
+
+  If rendering involves slow operations (network requests, large data processing), do the synchronous setup here and put the heavy work in `onAsyncRender`.
+</ParamField>
+
+### Optional options
+
+<ParamField path="bodyXHTML" type="string">
+  An XHTML string used as the initial `innerHTML` of the section body. Useful for static scaffolding that `onRender` then fills in.
+</ParamField>
+
+<ParamField path="onInit" type="function">
+  Called once when the section element is first created — before the first render. Use this to set up notifier observers or initialize data structures. Do **not** render UI here. Receives an extended hook args object that includes a `refresh()` function you can call to trigger re-rendering from a notifier callback.
+</ParamField>
+
+<ParamField path="onDestroy" type="function">
+  Called when the section element is destroyed (e.g. the item pane is torn down). Use this to remove notifier observers and release resources. Do **not** render UI here.
+</ParamField>
+
+<ParamField path="onItemChange" type="function">
+  Called when the item displayed in the pane changes. Update cached data and call `setEnabled()` to show or hide the section based on the new item. Do **not** render UI here — rendering happens automatically via `onRender` after this hook returns.
+</ParamField>
+
+<ParamField path="onAsyncRender" type="function">
+  An optional async companion to `onRender`. If your rendering is time-consuming, compute a placeholder height and create a container element in `onRender`, then fill in the actual content here asynchronously.
+</ParamField>
+
+<ParamField path="onToggle" type="function">
+  Called when the user collapses or expands the section. Receives the full hook args object plus an `event` property.
+</ParamField>
+
+<ParamField path="sectionButtons" type="array">
+  An array of `SectionButton` objects that appear as icon buttons in the section header. See [Section buttons](#section-buttons) below.
+</ParamField>
+
+## Hook arguments
+
+All lifecycle hooks receive a `props` object. The full set of available properties depends on the hook:
+
+| Property | Type | Available in |
+|---|---|---|
+| `paneID` | `string` | all hooks |
+| `doc` | `Document` | all hooks |
+| `body` | `HTMLDivElement` | all hooks |
+| `item` | `Zotero.Item` | all UI hooks |
+| `tabType` | `string` | all UI hooks |
+| `editable` | `boolean` | all UI hooks |
+| `setL10nArgs` | `function` | all UI hooks |
+| `setEnabled` | `function` | all UI hooks |
+| `setSectionSummary` | `function` | all UI hooks |
+| `setSectionButtonStatus` | `function` | all UI hooks |
+| `refresh` | `function` | `onInit` only |
+| `event` | `Event` | `onToggle` only |
+
+### Utility functions in hook args
+
+<ParamField path="setEnabled" type="(enabled: boolean) => void">
+  Show or hide the entire section. Call this in `onItemChange` to hide the section for item types your plugin doesn't support.
+</ParamField>
+
+<ParamField path="setSectionSummary" type="(summary: string) => void">
+  Set a short summary text shown in the section header when the section is collapsed.
+</ParamField>
+
+<ParamField path="setSectionButtonStatus" type="(buttonType: string, options: { disabled?: boolean, hidden?: boolean }) => void">
+  Update the enabled/visible state of a header button registered in `sectionButtons`. Pass the `type` string of the button to identify it.
+</ParamField>
+
+<ParamField path="setL10nArgs" type="(l10nArgs: string) => void">
+  Update the Fluent arguments for the section header label dynamically.
+</ParamField>
+
+## Section buttons
+
+Register action buttons that appear in the section header by passing a `sectionButtons` array:
+
+```javascript
+sectionButtons: [
+  {
+    type: 'refresh',          // unique identifier within this section
+    icon: rootURI + 'content/refresh16.svg',
+    darkIcon: rootURI + 'content/refresh16-dark.svg',
+    l10nID: 'my-plugin-refresh-button',
+    onClick: ({ item, paneID, setSectionButtonStatus }) => {
+      setSectionButtonStatus('refresh', { disabled: true });
+      // ... do async work ...
+    },
+  },
+],
+```
+
+<ParamField path="type" type="string" required>
+  A string identifier for this button, unique within the section. Must be a valid DOM class name character sequence and must not contain commas.
+</ParamField>
+
+<ParamField path="icon" type="string" required>
+  URI to a 16×16 icon for this button.
+</ParamField>
+
+<ParamField path="darkIcon" type="string">
+  URI to a dark-mode icon. Falls back to `icon` if not provided.
+</ParamField>
+
+<ParamField path="l10nID" type="string">
+  Fluent message ID for the button's tooltip text.
+</ParamField>
+
+<ParamField path="onClick" type="function" required>
+  Called when the button is clicked. Receives the standard `SectionEventHookArgs` object including `event`.
+</ParamField>
+
+## Render lifecycle
+
+The hooks are called in this order:
+
+<Steps>
+  <Step title="onInit">
+    One-time setup. Set up notifier observers. Store the `refresh` function if you need to trigger re-renders from outside.
+  </Step>
+  <Step title="onItemChange">
+    Called each time the active item changes. Update cached data, call `setEnabled()` if needed. No rendering.
+  </Step>
+  <Step title="onRender">
+    Synchronous render. Build and append DOM nodes to `body`. Keep this fast.
+  </Step>
+  <Step title="onAsyncRender (optional)">
+    Async follow-up to `onRender`. Fill in time-consuming content after the synchronous frame has painted.
+  </Step>
+  <Step title="onDestroy">
+    Cleanup when the section element is removed. Remove observers, release references.
+  </Step>
+</Steps>
+
+## Unregistering a section
+
+```javascript
+Zotero.ItemPaneManager.unregisterSection(paneID)
+```
+
+Pass the `paneID` value returned by `registerSection`. Returns `true` on success, `false` if the ID is not found. You do not need to call this in `shutdown` — Zotero removes all sections for your plugin automatically.
+
+## Complete example
+
+The following plugin section shows the item's key and item type, and is only enabled for regular (non-attachment, non-note) items:
+
+```javascript
+function startup(data, reason) {
+  Zotero.ItemPaneManager.registerSection({
+    paneID: 'item-info-section',
+    pluginID: data.id,
+    header: {
+      l10nID: 'my-plugin-item-info-header',
+      icon: data.rootURI + 'content/info16.svg',
+    },
+    sidenav: {
+      l10nID: 'my-plugin-item-info-sidenav',
+      icon: data.rootURI + 'content/info20.svg',
+    },
+    bodyXHTML: '<div class="my-plugin-info"></div>',
+    onItemChange: ({ item, setEnabled, setSectionSummary }) => {
+      // Only show for regular items
+      let isRegular = item.isRegularItem();
+      setEnabled(isRegular);
+      if (isRegular) {
+        setSectionSummary(item.itemType);
+      }
+    },
+    onRender: ({ doc, body, item }) => {
+      let container = body.querySelector('.my-plugin-info');
+      if (!container) return;
+
+      container.textContent = '';
+
+      let keyRow = doc.createElement('div');
+      keyRow.textContent = `Key: ${item.key}`;
+      container.appendChild(keyRow);
+
+      let typeRow = doc.createElement('div');
+      typeRow.textContent = `Type: ${item.itemType}`;
+      container.appendChild(typeRow);
+    },
+    sectionButtons: [
+      {
+        type: 'copy-key',
+        icon: data.rootURI + 'content/copy16.svg',
+        l10nID: 'my-plugin-copy-key-button',
+        onClick: ({ item }) => {
+          Zotero.Utilities.Internal.copyTextToClipboard(item.key);
+        },
+      },
+    ],
+  });
+}
+```
+
+And the corresponding Fluent file at `locale/en-US/my-plugin.ftl`:
+
+```fluent
+my-plugin-item-info-header =
+  .label = Item Info
+
+my-plugin-item-info-sidenav =
+  .tooltiptext = Item Info
+
+my-plugin-copy-key-button =
+  .tooltiptext = Copy Item Key
+```

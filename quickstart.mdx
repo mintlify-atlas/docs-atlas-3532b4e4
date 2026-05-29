@@ -1,47 +1,249 @@
 ---
-title: "Quickstart"
-description: "Begin with a guide on the fastest path to a successful outcome"
+title: "Build and Run Zotero from Source in Minutes"
+sidebarTitle: "Quickstart"
+description: "Clone the repository, install dependencies, run a full build, and ship a working Zotero plugin that adds a menu item — all in a single guided walkthrough."
 ---
 
-Describe how someone begins using your product. What is the first thing they need to do? Are there any prerequisites?
-
-A quickstart should take someone from zero to using your product. They'll get a quick win and a sense of what they can accomplish.
-
-## Prerequisites
-
-Before you begin, you must have:
-
-- Requirement one (for example, Node.js 18+, a free account, an API key)
-- Requirement two (for example, a compatible device, a compatible browser, a compatible operating system)
-
-## Get started
+This guide takes you from zero to a running Zotero development environment and a working plugin. Zotero is a Mozilla-platform application, so the development workflow is different from an Electron or web-based project — the built application runs from a `build/` directory that the build tools populate, and plugins are loaded by the Firefox Add-on Manager. Follow the steps below in order; each one builds on the last.
 
 <Steps>
-  <Step title="Install">
-    Describe how to install your product or sign up.
 
-    ```bash
-    npm install your-package
-    ```
-  </Step>
-  <Step title="Configure">
-    Describe any setup or configuration needed before first use.
+### Install prerequisites
 
-    ```bash
-    your-cli init
-    ```
-  </Step>
-  <Step title="Run it">
-    Show the first thing a user does to see it working.
+You need the following tools on your machine before cloning the repository.
 
-    ```bash
-    your-cli start
-    ```
-  </Step>
-</Steps>
+<CardGroup cols={2}>
+  <Card title="Node.js ≥ 18" icon="node-js" href="https://nodejs.org/">
+    The build system is a custom Node.js script in `js-build/`. Node.js also provides npm for dependency management.
+  </Card>
+  <Card title="Git with submodule support" icon="code-branch" href="https://git-scm.com/">
+    Zotero bundles several features as Git submodules (reader, translators, styles, note-editor). Git 2.13+ is recommended.
+  </Card>
+</CardGroup>
+
+You also need a **built Zotero application** to run your development source inside. Download the latest Zotero desktop app from [zotero.org/download](https://www.zotero.org/download) and note its installation path. The development source replaces the application's internal scripts at runtime via a profile extension link.
 
 <Tip>
-  Give people a way to get help. This could be a link to a support page, a chat with a customer support agent, or a forum for your product.
-
-  Example: Need help? Reach out to us at [support@yourcompany.com](mailto:support@yourcompany.com).
+  On macOS and Linux you can install Node.js quickly via `nvm`. On Windows, use the official installer or `winget install OpenJS.NodeJS`.
 </Tip>
+
+### Clone the repository
+
+Zotero uses Git submodules for several bundled components — pass `--recursive` so they are all checked out in one step.
+
+```bash
+git clone --recursive https://github.com/zotero/zotero
+cd zotero
+```
+
+The submodules pulled in include:
+
+| Submodule path | Purpose |
+|---|---|
+| `reader/` | PDF, EPUB, and snapshot reader with annotations |
+| `note-editor/` | Rich-text note editor |
+| `document-worker/` | PDF processing and text extraction |
+| `translators/` | 760+ web translators |
+| `styles/` | CSL citation style library |
+| `chrome/content/zotero/xpcom/utilities/` | Shared utility library |
+| `chrome/content/zotero/xpcom/translate/` | Translation framework |
+| `resource/SingleFile/` | Web page archiving |
+
+<Warning>
+  If you cloned without `--recursive`, run `git submodule update --init --recursive` to fetch the submodules. Missing submodules will cause build failures.
+</Warning>
+
+### Install dependencies
+
+```bash
+npm install
+```
+
+This installs the build tooling (Babel, Dart Sass, Browserify, Chokidar, ESLint) and the runtime npm packages that get bundled for the XUL environment (React 18, react-select, Monaco editor, citeproc-rs WASM, and others). All dependencies are declared in `package.json`.
+
+### Build
+
+```bash
+npm run build
+```
+
+The build script at `js-build/build.js` performs the following steps in order:
+
+1. **Babel** transpiles all `.js` and `.jsx` files in `chrome/`, `components/`, `defaults/`, and `test/` from modern JavaScript and React JSX to code the Mozilla platform understands.
+2. **Dart Sass** compiles all `.scss` files in `scss/` and `chrome/skin/` to CSS, including platform-specific overrides in `scss/mac/`, `scss/win/`, and `scss/linux/`.
+3. **Browserify** bundles select npm packages — React, react-select, Sinon, the `url` polyfill — into standalone files consumable in the XUL environment.
+4. **Symlinks** connect source files and submodule outputs into the `build/` directory from which the application reads at runtime.
+
+For a clean slate (useful after switching branches): `npm run clean-build`.
+
+<Note>
+  The build writes to `build/`, not to the source tree. Never edit files in `build/` directly — they are overwritten on every build.
+</Note>
+
+### Run with watch mode
+
+During active development use `npm start` instead of `npm run build`. This runs the full build once, then starts the file watcher (`js-build/watch.js`) so any change to a `.js`, `.jsx`, or `.scss` file triggers an incremental rebuild automatically.
+
+```bash
+npm start
+```
+
+To connect the built source to your installed Zotero application, follow the [source build setup instructions](https://www.zotero.org/support/dev/source_code) on the Zotero documentation site. In short, you create a file in your Zotero profile's `extensions/` directory that points to the `build/` directory, then launch Zotero with `-purgecaches` the first time.
+
+```bash
+# Example launch command on macOS (adjust path to your Zotero installation)
+/Applications/Zotero.app/Contents/MacOS/zotero -purgecaches
+```
+
+### Create a minimal plugin
+
+Zotero plugins are packaged as `.xpi` files — zip archives containing at minimum a `manifest.json` and a `bootstrap.js`. During development you can install an unpacked plugin by placing its directory path in an extensions file, just as you do with the source build.
+
+**Directory layout for a minimal plugin:**
+
+```
+my-zotero-plugin/
+├── manifest.json
+└── bootstrap.js
+```
+
+**`manifest.json`** — declares the extension to the Firefox Add-on Manager:
+
+```json
+{
+  "manifest_version": 2,
+  "name": "My Zotero Plugin",
+  "version": "1.0.0",
+  "description": "A minimal Zotero plugin example.",
+  "applications": {
+    "gecko": {
+      "id": "my-plugin@example.com",
+      "strict_min_version": "102.0"
+    }
+  }
+}
+```
+
+**`bootstrap.js`** — the entry point. Zotero calls `startup` once when the plugin loads, `onMainWindowLoad` each time the main library window opens, `onMainWindowUnload` when it closes, and `shutdown` when the plugin is disabled or Zotero quits.
+
+```javascript
+// bootstrap.js
+// Zotero calls these four lifecycle functions.
+// `startup` receives metadata about the plugin and a reason code.
+
+var menuItemID = "my-plugin-hello-menuitem";
+
+function startup({ id, version, rootURI, resourceURI, reason }) {
+  // Called once when the plugin is activated.
+  // `id` matches the gecko.id in manifest.json.
+  // `rootURI` is the base URI for loading plugin resources.
+  Zotero.debug(`[my-plugin] startup — version ${version}`);
+}
+
+function onMainWindowLoad({ window }) {
+  // Called every time the main Zotero library window (zoteroPane.xhtml) opens.
+  // `window` is the chrome window DOM object.
+  addMenuItem(window);
+}
+
+function onMainWindowUnload({ window }) {
+  // Called every time the main window closes.
+  // Remove anything you added to avoid leaks.
+  removeMenuItem(window);
+}
+
+function shutdown({ id, reason }) {
+  // Called when the plugin is disabled or Zotero is shutting down.
+  Zotero.debug(`[my-plugin] shutdown`);
+}
+
+// ---------------------------------------------------------------------------
+// Menu item helpers
+// ---------------------------------------------------------------------------
+
+function addMenuItem(window) {
+  // Zotero.MenuManager lets plugins register items in any supported target.
+  Zotero.MenuManager.register("main/menubar/tools", {
+    menuID: menuItemID,
+    pluginID: "my-plugin@example.com",
+    menus: [
+      {
+        menuType: "menuitem",
+        l10nID: undefined,          // use commandText for plain strings
+        commandText: "Hello from My Plugin",
+        onCommand: () => {
+          // Services.wm gives you the current window when needed.
+          let win = Services.wm.getMostRecentWindow("navigator:browser");
+          win.alert("Hello from My Plugin!");
+        },
+      },
+    ],
+  });
+}
+
+function removeMenuItem(window) {
+  Zotero.MenuManager.unregister(menuItemID);
+}
+```
+
+<Note>
+  `Zotero.MenuManager` is part of the **Plugin API** (`chrome/content/zotero/xpcom/pluginAPI/menuManager.js`). The full list of valid `target` values includes `main/menubar/tools`, `main/library/item`, `main/library/collection`, `main/tab`, all reader menubar targets, and more. See the Plugin API reference for the complete list.
+</Note>
+
+### Run the tests
+
+Tests run inside a live Zotero application instance via the shell script `test/runtests.sh`. The runner automatically triggers `npm run build` if the watch process is not already running.
+
+```bash
+# Run all tests
+test/runtests.sh
+
+# Run only the item test suite (omit "Test" and .js extension)
+test/runtests.sh item
+
+# Run multiple test suites
+test/runtests.sh item collections
+
+# Stop after the first failure (strongly recommended)
+test/runtests.sh -f item
+
+# Filter to tests matching a pattern (Mocha grep)
+test/runtests.sh -g "should save item"
+
+# Combine flags — flags must come before test names
+test/runtests.sh -f -g "attachment" item
+
+# Start/end at a specific file when running the full suite
+test/runtests.sh -s item -e search
+
+# Keep the JS console open after tests complete
+test/runtests.sh -c item
+
+# Enable verbose debug logging (level 1–5)
+test/runtests.sh -d 5 item
+```
+
+Test files live in `test/tests/` and follow the naming convention `<module>Test.js`. The test framework is **Mocha + Chai** (assert style) **+ Sinon**. Shared test helpers are in `test/content/support.js`.
+
+<Tip>
+  Always use `-f` when running individual suites. A single test failure can corrupt shared state and produce spurious failures in every test that follows.
+</Tip>
+
+</Steps>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Architecture deep-dive" icon="layer-group" href="/architecture">
+    Understand every layer of the stack before you make changes: XPCOM modules, the data model, the sync engine, the HTTP server, and the build system.
+  </Card>
+  <Card title="Plugin API reference" icon="puzzle-piece" href="/plugins/overview">
+    Full reference for MenuManager, ItemPaneManager, ItemTreeManager, and the complete bootstrap lifecycle with all reason codes.
+  </Card>
+  <Card title="Data model" icon="database" href="/concepts/data-model">
+    Learn how to create, query, and persist items, collections, and libraries using Zotero's ORM-like data classes.
+  </Card>
+  <Card title="Local HTTP API" icon="server" href="/local-api/overview">
+    Automate Zotero from outside the process — ideal for scripts, shell integrations, and third-party tools.
+  </Card>
+</CardGroup>

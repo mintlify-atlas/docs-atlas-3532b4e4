@@ -1,0 +1,268 @@
+---
+title: "Zotero Data Model: Items, Collections, and Objects"
+sidebarTitle: "Data Model"
+description: "Explore Zotero's ORM-like class hierarchy, async persistence with saveTx(), attachment link modes, and the Notifier system for observing changes."
+---
+
+Zotero's data layer is built around an ORM-like hierarchy of JavaScript classes that map directly onto SQLite tables. All persistent entities — items, collections, saved searches, libraries, and feeds — share a common base class (`Zotero.DataObject`) and follow the same lifecycle: construct in memory, mutate via setters, then persist asynchronously via `saveTx()`. Understanding this hierarchy is the foundation for any work that reads or writes Zotero data.
+
+## Class Hierarchy
+
+`Zotero.DataObject` is the abstract base that every entity class extends. It provides identity properties (`id`, `key`, `libraryID`), change-tracking fields (`_changed`), version and sync metadata (`version`, `synced`), soft-delete support (`deleted`), and the `parentID`/`parentKey` relationship chain.
+
+<CardGroup cols={2}>
+  <Card title="Zotero.Item" icon="file">
+    Represents a bibliographic record, attachment, note, or annotation. The most complex subclass — carries `itemTypeID`, `_creators`, `_itemData`, child items, tags, collections, relations, and annotation fields.
+  </Card>
+  <Card title="Zotero.Collection" icon="folder">
+    A named folder of items. Holds `_childCollections` (a `Set`) and `_childItems` (a `Set`), with `parentID`/`parentKey` for nesting.
+  </Card>
+  <Card title="Zotero.Search" icon="magnifying-glass">
+    A saved search with stored conditions. Does not support a parent, so `parentKey` is `undefined`.
+  </Card>
+  <Card title="Zotero.Library" icon="building-columns">
+    Represents a user library or group library. The root container for all objects within a sync scope.
+  </Card>
+  <Card title="Zotero.Feed" icon="rss">
+    Extends `Zotero.Library` to model an RSS/Atom feed as a special library type.
+  </Card>
+  <Card title="Zotero.Group" icon="users">
+    Represents a Zotero group, wrapping a shared library accessible to multiple users.
+  </Card>
+</CardGroup>
+
+### Plural Manager Classes
+
+Every singular class has a corresponding plural manager attached to the `Zotero` namespace. These classes manage in-memory object caches and provide query helpers.
+
+| Singular | Plural Manager | Responsibility |
+|---|---|---|
+| `Zotero.Item` | `Zotero.Items` | Cache, primary-data SQL, `getAll()`, `getByLibraryAndKey()` |
+| `Zotero.Collection` | `Zotero.Collections` | Cache, hierarchy queries |
+| `Zotero.Search` | `Zotero.Searches` | Cache, search execution |
+| `Zotero.Library` | `Zotero.Libraries` | Cache, `getAll()` |
+| `Zotero.Feed` | `Zotero.Feeds` | Cache, feed-specific queries |
+
+The plural classes extend `Zotero.DataObjects` and pre-define `_primaryDataSQLParts` — the column list used when loading objects from the database. For example, `Zotero.Items` adds columns like `attachmentLinkMode`, `firstCreator`, `parentID`, and `parentKey` to the base primary-data query.
+
+## Constructing and Loading Objects
+
+Objects can be constructed in two ways: create a new unsaved object, or retrieve an existing one from the cache/database.
+
+```javascript
+// Create a new item of type "journalArticle"
+let item = new Zotero.Item('journalArticle');
+
+// Retrieve an existing item by numeric ID (loaded from cache or DB)
+let existing = await Zotero.Items.getAsync(12345);
+
+// Retrieve by library ID and eight-character key
+let byKey = await Zotero.Items.getByLibraryAndKeyAsync(1, 'ABCD1234');
+```
+
+<Note>
+  Always use `getAsync()` rather than `get()` for items that may not yet be in the in-memory cache, so that Zotero can load their data from SQLite if needed.
+</Note>
+
+## Item Types and Fields
+
+Every `Zotero.Item` instance has an `itemTypeID` drawn from the `itemTypes` table (e.g. `journalArticle`, `book`, `conferencePaper`). The `itemType` property returns the string name. Type-specific metadata is stored in the `_itemData` object, accessed via `getField()` and `setField()`.
+
+```javascript
+let item = new Zotero.Item('journalArticle');
+item.setField('title', 'A Study of Zotero Architecture');
+item.setField('publicationTitle', 'Journal of Open Source Software');
+item.setField('volume', '9');
+item.setField('date', '2024');
+
+// Read fields back
+let title = item.getField('title');
+let type = item.itemType; // "journalArticle"
+```
+
+Common item types include: `book`, `bookSection`, `journalArticle`, `magazineArticle`, `newspaperArticle`, `thesis`, `conferencePaper`, `report`, `webpage`, `attachment`, `note`, `annotation`.
+
+## The Creators Array
+
+Creators (authors, editors, translators, etc.) are stored as an ordered array on the item. Each entry is an object with `creatorType`, `firstName`, `lastName`, and optionally `fieldMode` (1 for single-field / institutional names).
+
+```javascript
+item.setCreators([
+  {
+    creatorType: 'author',
+    firstName: 'Jane',
+    lastName: 'Smith'
+  },
+  {
+    creatorType: 'author',
+    firstName: 'John',
+    lastName: 'Doe'
+  },
+  {
+    creatorType: 'editor',
+    firstName: '',
+    lastName: 'MIT Press',
+    fieldMode: 1  // single-field institutional name
+  }
+]);
+
+// Access the formatted first-creator string (cached for display)
+let display = item.firstCreator; // e.g. "Smith and Doe"
+```
+
+## Async Persistence with saveTx()
+
+All mutations are tracked in memory and flushed to SQLite with `saveTx()`. This method opens a database transaction internally, writes all changed fields, fires Notifier events for observers, and resolves the returned `Promise` once the commit succeeds.
+
+```javascript
+// Create and save a new item
+let item = new Zotero.Item('book');
+item.setField('title', 'Designing Data-Intensive Applications');
+item.setCreators([{ creatorType: 'author', firstName: 'Martin', lastName: 'Kleppmann' }]);
+item.setField('date', '2017');
+let itemID = await item.saveTx();
+
+// Modify an existing item
+let existing = await Zotero.Items.getAsync(itemID);
+existing.setField('edition', '1');
+await existing.saveTx();
+
+// Save with custom options — e.g. skip notifier events
+await item.saveTx({ skipNotifier: true });
+```
+
+<Warning>
+  Do not call `save()` directly in application code — always use `saveTx()`, which wraps the operation in a transaction. The bare `save()` method requires an already-open transaction and is reserved for internal use inside `Zotero.DB.executeTransaction()` blocks.
+</Warning>
+
+The `saveTx()` return value for a new item is its assigned integer `id`. For an existing item it resolves to `false` if nothing changed, or `true` if changes were written.
+
+## Tags
+
+Tags are flat string labels stored per-item. They have an optional `type` property: `0` for user-added tags and `1` for automatically-added tags.
+
+```javascript
+// Add tags
+item.addTag('open access');
+item.addTag('machine learning');
+item.addTag('auto-tagged', 1); // type 1 = automatic
+
+// Read tags
+let tags = item.getTags(); // [{tag: 'open access', type: 0}, ...]
+
+// Remove a tag
+item.removeTag('auto-tagged');
+
+await item.saveTx();
+```
+
+## Collections
+
+An item can belong to zero or more collections simultaneously. Collection membership is stored separately from the item itself.
+
+```javascript
+// Add item to a collection by its integer ID
+item.setCollections([collectionID1, collectionID2]);
+
+// Check which collections the item is in
+let collectionIDs = item.getCollections(); // [42, 99, ...]
+
+await item.saveTx();
+```
+
+## Relations
+
+Items (and other data objects) can be linked by semantic relations using the `owl:sameAs` and Zotero-specific relation URIs.
+
+```javascript
+// Add a "same as" relation to another item
+item.addRelation('owl:sameAs', 'http://zotero.org/users/1234/items/ABCD5678');
+let relations = item.getRelations(); // { 'owl:sameAs': ['http://...'] }
+await item.saveTx();
+```
+
+## Attachments
+
+Attachments are `Zotero.Item` instances with `itemTypeID` set to the `attachment` type. The `attachmentLinkMode` property controls where the file lives relative to Zotero's storage.
+
+<Tabs>
+  <Tab title="Link Modes">
+    | Constant | Value | Meaning |
+    |---|---|---|
+    | `Zotero.Attachments.LINK_MODE_IMPORTED_FILE` | `0` | File copied into Zotero storage directory |
+    | `Zotero.Attachments.LINK_MODE_IMPORTED_URL` | `1` | File downloaded from a URL and stored |
+    | `Zotero.Attachments.LINK_MODE_LINKED_FILE` | `2` | External file linked by path (not synced) |
+    | `Zotero.Attachments.LINK_MODE_LINKED_URL` | `3` | URL-only link, no local file |
+    | `Zotero.Attachments.LINK_MODE_EMBEDDED_IMAGE` | `4` | Image embedded directly in a note |
+  </Tab>
+  <Tab title="Importing Files">
+    ```javascript
+    // Import a file into Zotero storage as a child of an existing item
+    let attachment = await Zotero.Attachments.importFromFile({
+      file: '/path/to/document.pdf',
+      parentItemID: parentItem.id,
+      contentType: 'application/pdf'
+    });
+
+    // Import from a URL (downloads and stores the file)
+    let webAttachment = await Zotero.Attachments.importFromURL({
+      url: 'https://example.com/paper.pdf',
+      parentItemID: parentItem.id,
+      title: 'Full Text PDF',
+      contentType: 'application/pdf'
+    });
+    ```
+  </Tab>
+  <Tab title="Linked Files">
+    ```javascript
+    // Link to an existing file without copying it
+    let linked = await Zotero.Attachments.linkFromFile({
+      file: '/home/user/papers/article.pdf',
+      parentItemID: parentItem.id
+    });
+
+    // linked.attachmentLinkMode === Zotero.Attachments.LINK_MODE_LINKED_FILE
+    ```
+  </Tab>
+</Tabs>
+
+## The Notifier System
+
+`Zotero.Notifier` provides a publish-subscribe mechanism so that UI components and plugins can react to changes in data objects without polling. Observers register a handler that receives `event`, `type`, `ids`, and `extraData`.
+
+```javascript
+// Register an observer
+let observerID = Zotero.Notifier.registerObserver(
+  {
+    notify: function (event, type, ids, extraData) {
+      if (type === 'item') {
+        if (event === 'add') {
+          Zotero.debug('Items added: ' + ids.join(', '));
+        }
+        else if (event === 'modify') {
+          Zotero.debug('Items modified: ' + ids.join(', '));
+        }
+        else if (event === 'delete') {
+          Zotero.debug('Items deleted: ' + ids.join(', '));
+        }
+      }
+    }
+  },
+  ['item', 'collection'] // object types to observe
+);
+
+// Later, unregister when done (e.g. when a plugin shuts down)
+Zotero.Notifier.unregisterObserver(observerID);
+```
+
+Common event types are `add`, `modify`, `delete`, `move`, and `refresh`. Common object types are `item`, `collection`, `search`, `library`, `tag`, `file`, and `sync`.
+
+<Tip>
+  Plugins should always unregister their Notifier observers during shutdown (e.g. in the plugin's `shutdown()` lifecycle hook) to prevent memory leaks and stale callbacks.
+</Tip>
+
+## Notes and Annotations
+
+Notes are items with `itemTypeID` equal to the `note` type. They store rich HTML content in `_noteText` and can be top-level (in a collection) or child notes attached to a parent item.
+
+Annotations are children of attachment items and record highlights, underlines, ink notes, and images within PDF or EPUB documents. Key properties include `_annotationType`, `_annotationText`, `_annotationComment`, `_annotationColor`, `_annotationPageLabel`, and `_annotationPosition` (a JSON-serialised bounding box).

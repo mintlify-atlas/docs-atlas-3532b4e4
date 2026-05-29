@@ -1,0 +1,368 @@
+---
+title: "Zotero.Search — Saved Search and Query API Reference"
+sidebarTitle: "Search"
+description: "Complete API reference for Zotero.Search, including condition operators, search execution, and how to save and restore named searches in a library."
+---
+
+`Zotero.Search` represents a saved search (sometimes called a "smart folder") in a Zotero library. A search is defined by one or more named conditions, each pairing a field name with a comparison operator and a value. When executed via `search()`, Zotero evaluates the conditions against the library's items and returns the matching item IDs. Searches extend `Zotero.DataObject` and can be persisted to the database so they reappear in the collection pane across sessions.
+
+## Constructor
+
+```javascript
+new Zotero.Search(params?)
+```
+
+Creates a new, unsaved search object with an empty condition set.
+
+<ParamField path="params" type="Object" optional>
+  Optional initialisation object with the following keys:
+  - `name` (`string`) — display name for the saved search (required before `saveTx()`)
+  - `libraryID` (`integer`) — the library this search operates on
+</ParamField>
+
+```javascript
+const s = new Zotero.Search({ name: 'Recent PDFs', libraryID: Zotero.Libraries.userLibraryID });
+```
+
+---
+
+## Properties
+
+<ResponseField name="id" type="integer | null">
+  Database primary key, assigned after the first `saveTx()`. Read-only after
+  assignment.
+</ResponseField>
+
+<ResponseField name="key" type="string | null">
+  Eight-character alphanumeric sync key. Assigned automatically on first save.
+</ResponseField>
+
+<ResponseField name="libraryID" type="integer | null">
+  The `libraryID` of the library this search belongs to. Can be changed before
+  the search is identified (useful when re-using a search object across
+  libraries, as in the advanced search dialog).
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  Display name shown in the collection pane. Setting an empty string throws
+  `"Saved search name cannot be empty"`. Required before `saveTx()`.
+</ResponseField>
+
+<ResponseField name="version" type="integer">
+  Zotero sync API version; `0` for searches that have never synced.
+</ResponseField>
+
+<ResponseField name="synced" type="boolean">
+  `true` when the search's definition matches the last uploaded state.
+</ResponseField>
+
+<ResponseField name="conditions" type="Object">
+  Read-only computed property that returns the same value as `getConditions()`.
+  Indexed by numeric condition ID.
+</ResponseField>
+
+<ResponseField name="scope" type="Zotero.Search | null">
+  When set via `setScope()`, results are filtered to a subset of items defined
+  by the scope search. `null` by default (entire library).
+</ResponseField>
+
+---
+
+## Condition Reference
+
+Each condition consists of three parts: a **condition name**, an **operator**, and a **value**.
+
+### Condition Names
+
+| Name | Description |
+|---|---|
+| `title` | Item title field |
+| `creator` | Any creator (author, editor, etc.) |
+| `year` | Publication year |
+| `itemType` | Item type (e.g. `'journalArticle'`) |
+| `tag` | Tag string |
+| `collection` | Collection sync key |
+| `savedSearch` | Saved search sync key |
+| `note` | Note text content |
+| `field` | Any bibliographic field |
+| `fulltextWord` | Full-text word index |
+| `fulltextContent` | Full-text content (post-search filter) |
+| `annotationText` | Annotation highlighted text |
+| `annotationComment` | Annotation comment body |
+| `noChildren` | Exclude child items (boolean flag) |
+| `unfiled` | Items not in any collection (boolean flag) |
+| `deleted` | Trash state (boolean flag) |
+| `includeParentsAndChildren` | Expand results to parent + child items |
+
+### Operators
+
+| Operator | Usage |
+|---|---|
+| `is` | Exact match |
+| `isNot` | Negated exact match |
+| `contains` | Substring match |
+| `doesNotContain` | Negated substring match |
+| `beginsWith` | Prefix match |
+| `isLessThan` | Numeric / date less-than |
+| `isGreaterThan` | Numeric / date greater-than |
+| `isBefore` | Date before |
+| `isAfter` | Date after |
+| `isInTheLast` | Date within a relative window (e.g. `'7 days'`) |
+| `true` / `false` | Boolean condition flags |
+
+<Note>
+  Not every operator is valid for every condition. `Zotero.SearchConditions.hasOperator(condition, operator)` returns `true` if the pairing is legal. Passing an invalid combination to `addCondition()` throws a `ZoteroInvalidDataError`.
+</Note>
+
+---
+
+## Condition Methods
+
+### `addCondition(condition, operator, value, required?)`
+
+Appends a new search condition and marks the internal SQL cache as stale.
+
+<ParamField path="condition" type="string" required>
+  Condition name from the table above, or one of the `quicksearch-*` shortcuts
+  which expand into multiple underlying conditions automatically.
+</ParamField>
+
+<ParamField path="operator" type="string" required>
+  Operator string from the table above.
+</ParamField>
+
+<ParamField path="value" type="string" required>
+  The comparison value. For `isInTheLast`, use a string like `'7 days'` or
+  `'1 month'`. For boolean conditions (`noChildren`, `deleted`, etc.) pass an
+  empty string `''` and use the `true` / `false` operator instead.
+</ParamField>
+
+<ParamField path="required" type="boolean" optional>
+  When `true` the condition is mandatory even when the outer join mode is `ANY`.
+  Defaults to `false`.
+</ParamField>
+
+<ResponseField name="returns" type="integer | false">
+  The numeric `searchConditionID` assigned to this condition (use it later with
+  `removeCondition()` or `updateCondition()`). Returns `false` for
+  `quicksearch-*` shortcuts, which expand to multiple conditions with no single
+  ID.
+</ResponseField>
+
+```javascript
+const s = new Zotero.Search();
+s.libraryID = Zotero.Libraries.userLibraryID;
+s.name = 'Tagged Machine Learning';
+s.addCondition('tag', 'is', 'machine-learning');
+s.addCondition('itemType', 'isNot', 'note');
+const itemIDs = await s.search();
+```
+
+### `updateCondition(searchConditionID, condition, operator, value, required?)`
+
+Replaces an existing condition in-place.
+
+<ParamField path="searchConditionID" type="integer" required>
+  The ID returned by the original `addCondition()` call.
+</ParamField>
+
+<ParamField path="condition" type="string" required>
+  New condition name.
+</ParamField>
+
+<ParamField path="operator" type="string" required>
+  New operator.
+</ParamField>
+
+<ParamField path="value" type="string" required>
+  New value.
+</ParamField>
+
+<ParamField path="required" type="boolean" optional>
+  New required flag. Defaults to `false`.
+</ParamField>
+
+### `removeCondition(searchConditionID)`
+
+Deletes a condition by its ID.
+
+<ParamField path="searchConditionID" type="integer" required>
+  The ID returned by `addCondition()`.
+</ParamField>
+
+<Warning>
+  Throws if `searchConditionID` does not exist in the search's condition set.
+</Warning>
+
+### `getCondition(searchConditionID)`
+
+Returns a single condition descriptor.
+
+<ParamField path="searchConditionID" type="integer" required>
+  The condition ID to look up.
+</ParamField>
+
+<ResponseField name="returns" type="Object | undefined">
+  Object with `id`, `condition`, `mode`, `operator`, `value`, and `required`
+  properties, or `undefined` if not found.
+</ResponseField>
+
+### `getConditions()`
+
+Returns all conditions currently set on this search.
+
+<ResponseField name="returns" type="Object">
+  A keyed object (not an array) where each key is the numeric condition ID and
+  each value is an object with `{ id, condition, mode, operator, value, required }`.
+</ResponseField>
+
+```javascript
+const conditions = s.getConditions();
+for (const id in conditions) {
+  const c = conditions[id];
+  Zotero.debug(`${c.condition} ${c.operator} "${c.value}"`);
+}
+```
+
+---
+
+## Scope
+
+### `setScope(searchObj, includeChildren?)`
+
+Restricts the search to the result set of another `Zotero.Search` object. This
+allows one search to act as a filter applied on top of another.
+
+<ParamField path="searchObj" type="Zotero.Search" required>
+  The search whose results define the candidate item pool.
+</ParamField>
+
+<ParamField path="includeChildren" type="boolean" optional>
+  Include child items of the scope search's results. Defaults to `false`.
+</ParamField>
+
+---
+
+## Execution
+
+### `search(asTempTable?)`
+
+Async. Executes the search and returns the matching item IDs. Full-text content
+conditions are evaluated as a post-search filter after the primary SQL query.
+
+<ParamField path="asTempTable" type="boolean" optional>
+  When `true`, results are inserted into a temporary SQLite table and the table
+  name is returned. Useful when chaining searches at the SQL layer. Defaults to
+  `false`.
+</ParamField>
+
+<ResponseField name="returns" type="Promise<integer[] | string>">
+  Resolves with an array of item database IDs, or a temp-table name string when
+  `asTempTable` is `true`.
+</ResponseField>
+
+```javascript
+const s = new Zotero.Search();
+s.libraryID = Zotero.Libraries.userLibraryID;
+s.addCondition('tag', 'contains', 'review');
+s.addCondition('date', 'isInTheLast', '30 days');
+
+const ids = await s.search();
+const items = Zotero.Items.get(ids);
+Zotero.debug(`Found ${items.length} recently reviewed items`);
+```
+
+### `hasPostSearchFilter()`
+
+Checks whether any `fulltextContent` condition is present, indicating that a
+second in-process filtering pass will be required after the SQL query runs.
+
+<ResponseField name="returns" type="boolean">
+  `true` if a full-text content condition is present.
+</ResponseField>
+
+---
+
+## Persistence Methods
+
+### `saveTx(options?)`
+
+Async. Persists the search definition (name and conditions) to the database.
+
+<ParamField path="options" type="Object" optional>
+  - `skipEditCheck` (`boolean`) — bypass library editability check.
+  - `notifierQueue` — batch notifier events.
+</ParamField>
+
+<ResponseField name="returns" type="Promise<integer | true>">
+  Resolves with the new search ID on creation, or `true` on update.
+</ResponseField>
+
+<Note>
+  The search `name` must be non-empty before calling `saveTx()`. Attempting to
+  save without a name throws `"Name not provided for saved search"`.
+</Note>
+
+---
+
+## Serialisation Methods
+
+### `toJSON(options?)`
+
+Serialises the search to Zotero API JSON format, including all conditions.
+
+<ParamField path="options" type="Object" optional>
+  - `mode` (`'new' | 'patch' | 'full'`) — field inclusion strategy.
+  - `includeKey` (`boolean`) — include the `key` property.
+  - `includeVersion` (`boolean`) — include the `version` property.
+</ParamField>
+
+<ResponseField name="returns" type="Object">
+  Plain object with `name` and `conditions` array.
+</ResponseField>
+
+### `fromJSON(json, options?)`
+
+Applies a Zotero API JSON object to this search instance. Replaces all existing
+conditions. Does not save.
+
+<ParamField path="json" type="Object" required>
+  Plain object with `name` and `conditions` in API JSON format.
+</ParamField>
+
+---
+
+## Realistic Usage Example
+
+```javascript
+// Create a persistent saved search for unread PDFs added this year
+async function createUnreadPDFSearch(libraryID) {
+  const s = new Zotero.Search();
+  s.libraryID = libraryID;
+  s.name = 'Unread PDFs — This Year';
+
+  // Only PDF attachments
+  s.addCondition('itemType', 'is', 'attachment');
+  s.addCondition('attachmentType', 'is', 'application/pdf');
+
+  // Added within the current year
+  s.addCondition('dateAdded', 'isInTheLast', '365 days');
+
+  // Tag must NOT include 'read'
+  s.addCondition('tag', 'doesNotContain', 'read');
+
+  await s.saveTx();
+
+  // Execute immediately and log the count
+  const ids = await s.search();
+  Zotero.debug(`Saved search "${s.name}" matched ${ids.length} items (id=${s.id})`);
+  return s;
+}
+```
+
+<Tip>
+  Saved searches are live — every time the collection pane displays the search
+  folder, `search()` is re-executed. There is no need to call `saveTx()` again
+  when the library contents change; only call it when the search *definition*
+  changes.
+</Tip>

@@ -1,20 +1,62 @@
 ---
-title: "Introduction"
-description: "Welcome to your project"
+title: "Zotero Developer Documentation"
+sidebarTitle: "Home"
+description: "Developer documentation for Zotero — the open-source research management platform. Learn to build plugins, use the local API, and extend core functionality."
 ---
 
-Write a short description of your product here. What it does, who it's for, and what they can accomplish with it.
+Zotero is a free, open-source research management application built on Mozilla technology. It provides a rich JavaScript API, a plugin system based on the Firefox Add-on Manager, and a local HTTP API compatible with the Zotero web API v3. This documentation covers building from source, extending Zotero through plugins, and integrating with the local API.
 
-<Tip>
-  Ready to make this your own? Start by editing this page. Update your `docs.json` file to customize your site. Then fill out the [Quickstart](/quickstart) page.
-</Tip>
+<CardGroup cols={2}>
+  <Card title="Introduction" icon="book-open" href="/introduction">
+    Understand what Zotero is, who it's for, and what the developer surface looks like.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get Zotero building locally and write your first plugin in minutes.
+  </Card>
+  <Card title="Architecture" icon="sitemap" href="/architecture">
+    Explore the XPCOM module system, data model, UI layers, and build pipeline.
+  </Card>
+  <Card title="Plugin Development" icon="puzzle-piece" href="/plugins/overview">
+    Build plugins that add item pane sections, tree columns, menus, and more.
+  </Card>
+</CardGroup>
 
-<Card title="Quickstart" icon="rocket" href="/quickstart">
-  This card links to the quickstart page in your project.
-</Card>
-<Card title="Components" icon="puzzle-piece" href="https://mintlify.com/docs/components">
-  Add cards, callouts, steps, tabs, and more to design and structure your pages.
-</Card>
-<Card title="Settings" icon="gear" href="https://mintlify.com/docs/organize/settings">
-  Set your site name, branding, and navigation in the `docs.json` file.
-</Card>
+## Key Areas
+
+<CardGroup cols={3}>
+  <Card title="Data Model" icon="database" href="/concepts/data-model">
+    Items, Collections, Searches, Libraries — the core ORM-like objects.
+  </Card>
+  <Card title="Sync System" icon="arrows-rotate" href="/concepts/sync">
+    Bidirectional sync with the Zotero API and WebDAV file storage.
+  </Card>
+  <Card title="Translators" icon="globe" href="/concepts/translators">
+    760+ web translators that import metadata from websites.
+  </Card>
+  <Card title="Local API" icon="server" href="/local-api/overview">
+    REST API on localhost:23119 compatible with the Zotero web API v3.
+  </Card>
+  <Card title="Item Pane API" icon="columns" href="/api/item-pane-manager">
+    Register custom sections in the item details pane.
+  </Card>
+  <Card title="Item Tree API" icon="table" href="/api/item-tree-manager">
+    Add custom columns to the items list with a dataKey and renderer.
+  </Card>
+</CardGroup>
+
+## Getting Started
+
+<Steps>
+  <Step title="Clone and set up the build environment">
+    Clone the Zotero source repository and install Node.js dependencies with `npm install`. See [Building from Source](/building/setup).
+  </Step>
+  <Step title="Build the application">
+    Run `npm run build` to transpile JavaScript/JSX, compile SCSS, and browserify npm packages. The built application reads from the `build/` directory.
+  </Step>
+  <Step title="Understand the architecture">
+    All core modules attach to the global `Zotero` namespace. The data model uses ORM-like classes with async `saveTx()` persistence. See [Architecture](/architecture).
+  </Step>
+  <Step title="Write your first plugin">
+    Bootstrap a plugin with a `bootstrap.js` file that exports `startup`, `shutdown`, and window lifecycle functions. See [Plugin Overview](/plugins/overview).
+  </Step>
+</Steps>

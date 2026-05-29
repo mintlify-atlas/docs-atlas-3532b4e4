@@ -1,0 +1,507 @@
+---
+title: "Local API Endpoint Reference for Zotero v3"
+sidebarTitle: "Endpoints"
+description: "Complete reference for every GET endpoint exposed by Zotero's local REST API, with parameters, response formats, and curl examples."
+---
+
+Every endpoint listed here is served at `http://localhost:23119` and requires the local API to be enabled (see [Overview](/local-api/overview)). All endpoints are read-only (`GET`). Path parameters shown as `:userID` or `:groupID` follow the same pattern as the Zotero web API; use `0` as the user ID to refer to the currently logged-in user without knowing their numeric ID.
+
+## Root and Schema Endpoints
+
+### `GET /api/`
+
+A no-op health-check endpoint. The only endpoint that accepts any API version value — use it to read `Zotero-API-Version` from the response headers before branching on version in your client.
+
+```bash
+curl -si http://localhost:23119/api/
+```
+
+```
+HTTP/1.1 200 OK
+Zotero-API-Version: 3
+Zotero-Schema-Version: 22
+
+Nothing to see here.
+```
+
+---
+
+### `GET /api/schema`
+
+Returns the full Zotero global schema JSON, describing every item type, field, and creator type.
+
+```bash
+curl -s http://localhost:23119/api/schema | python3 -m json.tool | head -20
+```
+
+---
+
+## Item Type and Field Endpoints
+
+These endpoints return names localized to the user's Zotero display language, except `/api/creatorFields`, which always returns English.
+
+<Accordion title="GET /api/itemTypes">
+  Returns all supported item types with both their internal name and the localized display label.
+
+  ```bash
+  curl -s http://localhost:23119/api/itemTypes
+  ```
+
+  ```json
+  [
+    { "itemType": "book", "localized": "Book" },
+    { "itemType": "journalArticle", "localized": "Journal Article" }
+  ]
+  ```
+</Accordion>
+
+<Accordion title="GET /api/itemFields">
+  Returns all available item fields with localized names.
+
+  ```bash
+  curl -s http://localhost:23119/api/itemFields
+  ```
+
+  ```json
+  [
+    { "field": "title", "localized": "Title" },
+    { "field": "date", "localized": "Date" }
+  ]
+  ```
+</Accordion>
+
+<Accordion title="GET /api/itemTypeFields?itemType={itemType}">
+  Returns the fields valid for a specific item type, with localized labels.
+
+  ```bash
+  curl -s "http://localhost:23119/api/itemTypeFields?itemType=journalArticle"
+  ```
+
+  Returns `400` if `itemType` is missing or unrecognized.
+</Accordion>
+
+<Accordion title="GET /api/itemTypeCreatorTypes?itemType={itemType}">
+  Returns the creator types (e.g. author, editor) valid for a given item type, with localized labels.
+
+  ```bash
+  curl -s "http://localhost:23119/api/itemTypeCreatorTypes?itemType=book"
+  ```
+</Accordion>
+
+<Accordion title="GET /api/creatorFields">
+  Returns the three creator sub-fields. Unlike all other type/field endpoints, the names are always in English regardless of the user's locale.
+
+  ```bash
+  curl -s http://localhost:23119/api/creatorFields
+  ```
+
+  ```json
+  [
+    { "field": "firstName", "localized": "First" },
+    { "field": "lastName",  "localized": "Last"  },
+    { "field": "name",      "localized": "Name"  }
+  ]
+  ```
+</Accordion>
+
+---
+
+## Items
+
+### `GET /api/users/:userID/items`
+
+Returns all items in the user library. By default all results are returned (no pagination limit). Supports the full set of [query parameters](#common-query-parameters).
+
+```bash
+curl -s -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/items"
+```
+
+**Variants:**
+
+| Endpoint | Description |
+|---|---|
+| `/api/users/:userID/items` | All items including children |
+| `/api/users/:userID/items/top` | Top-level items only (no children) |
+| `/api/users/:userID/items/trash` | Items in the trash |
+| `/api/users/:userID/publications/items` | Items in My Publications |
+| `/api/groups/:groupID/items` | All items in a group library |
+
+---
+
+### `GET /api/users/:userID/items/:itemKey`
+
+Returns a single item by its 8-character key.
+
+```bash
+curl -s -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/items/ABCD1234"
+```
+
+---
+
+### `GET /api/users/:userID/items/:itemKey/children`
+
+Returns child items (notes, attachments, annotations) belonging to a parent item.
+
+```bash
+curl -s -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/items/ABCD1234/children"
+```
+
+---
+
+### `GET /api/users/:userID/items/:itemKey/file`
+
+Redirects (`302`) to the local file URL of an attachment item. If the item is not a file attachment, returns `400`.
+
+```bash
+curl -s -L -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/items/ABCD1234/file"
+```
+
+**Variants:**
+
+| Endpoint | Description |
+|---|---|
+| `/items/:itemKey/file` | 302 redirect to the file URL |
+| `/items/:itemKey/file/view` | Same redirect, for in-app viewing |
+| `/items/:itemKey/file/view/url` | Returns the file URL as plain text (200) |
+
+---
+
+### `GET /api/users/:userID/items/:itemKey/fulltext`
+
+Returns the cached full-text content for an indexed attachment, along with indexing statistics.
+
+```bash
+curl -s -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/items/ABCD1234/fulltext"
+```
+
+```json
+{
+  "content": "Lorem ipsum...",
+  "indexedPages": 12,
+  "totalPages": 14,
+  "indexedChars": null,
+  "totalChars": null
+}
+```
+
+Returns `404` if the item is not an indexed file attachment.
+
+---
+
+### `GET /api/users/:userID/fulltext`
+
+Returns a map of `{ itemKey: version }` for all full-text indexed items in the library. Supports a `since` parameter.
+
+<ParamField query="since" type="integer" required>
+  Return only entries whose full-text version is greater than this value. Pass `0` to get all.
+</ParamField>
+
+```bash
+curl -s -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/fulltext?since=0"
+```
+
+---
+
+## Collections
+
+### `GET /api/users/:userID/collections`
+
+Returns all collections in the library.
+
+```bash
+curl -s -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/collections"
+```
+
+**Variants:**
+
+| Endpoint | Description |
+|---|---|
+| `/collections` | All collections (full hierarchy) |
+| `/collections/top` | Top-level collections only |
+| `/collections/:collectionKey` | A single collection |
+| `/collections/:collectionKey/collections` | Sub-collections of a collection |
+
+---
+
+### `GET /api/users/:userID/collections/:collectionKey/items`
+
+Returns items inside a specific collection. Annotations are excluded from collection item lists.
+
+```bash
+curl -s -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/collections/COLL5678/items"
+```
+
+**Variants:**
+
+| Endpoint | Description |
+|---|---|
+| `/collections/:collectionKey/items` | All items in collection |
+| `/collections/:collectionKey/items/top` | Top-level items in collection |
+| `/collections/:collectionKey/items/tags` | Tags on items in collection |
+
+---
+
+## Saved Searches
+
+### `GET /api/users/:userID/searches`
+
+Returns all saved searches in the library.
+
+```bash
+curl -s -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/searches"
+```
+
+---
+
+### `GET /api/users/:userID/searches/:searchKey`
+
+Returns a single saved search by key.
+
+```bash
+curl -s -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/searches/SRCH1234"
+```
+
+---
+
+### `GET /api/users/:userID/searches/:searchKey/items`
+
+<Note>
+  This endpoint is **unique to the local API** and does not exist on the Zotero web API. The web API stores saved search definitions but cannot execute them. The local API executes the search in Zotero's database in real time and returns the matching items.
+</Note>
+
+Returns items that match a saved search.
+
+```bash
+curl -s -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/searches/SRCH1234/items"
+```
+
+---
+
+## Tags
+
+### `GET /api/users/:userID/tags`
+
+Returns all tags in the library.
+
+```bash
+curl -s -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/tags"
+```
+
+---
+
+### `GET /api/users/:userID/tags/:tag`
+
+Returns a single tag by name (URL-encoded).
+
+```bash
+curl -s -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/tags/machine%20learning"
+```
+
+---
+
+## Groups
+
+### `GET /api/users/:userID/groups`
+
+Returns all groups the logged-in user belongs to.
+
+```bash
+curl -s -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/groups"
+```
+
+---
+
+### `GET /api/groups/:groupID`
+
+Returns metadata for a specific group.
+
+```bash
+curl -s -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/groups/12345"
+```
+
+---
+
+## Settings
+
+### `GET /api/users/:userID/settings`
+
+Returns an empty object `{}`. Included for web API compatibility; no Zotero settings are currently exposed through this endpoint.
+
+---
+
+## Common Query Parameters
+
+These parameters apply to all list endpoints that return items, collections, searches, or tags.
+
+<ParamField query="limit" type="integer">
+  Maximum number of results to return. Defaults to **all results** (unlike the web API's default of 25). Minimum is 0.
+</ParamField>
+
+<ParamField query="start" type="integer">
+  Zero-based offset into the result set. Use with `limit` to paginate. Defaults to `0`.
+</ParamField>
+
+<ParamField query="sort" type="string">
+  Field to sort by. Accepted values: `dateAdded`, `dateModified`, `title`, `creator`, `itemType`, `date`, `publisher`, `publicationTitle`, `journalAbbreviation`, `language`, `accessDate`, `libraryCatalog`, `callNumber`, `rights`, `addedBy`, `numItems`. Default is `dateModified`.
+</ParamField>
+
+<ParamField query="direction" type="string">
+  Sort direction: `asc` or `desc`. Defaults to `desc` for date fields and `asc` for all others.
+</ParamField>
+
+<ParamField query="since" type="integer">
+  Return only objects whose version number is greater than this value. Pass `0` to retrieve all objects regardless of version.
+</ParamField>
+
+<ParamField query="q" type="string">
+  Quicksearch string. Searches title, creator, and year by default. See also `qmode`.
+</ParamField>
+
+<ParamField query="qmode" type="string">
+  Quicksearch mode. One of `titleCreatorYear` (default), `everything`.
+</ParamField>
+
+<ParamField query="itemType" type="string">
+  Filter by item type using [search syntax](https://www.zotero.org/support/dev/web_api/v3/basics#search_syntax). Example: `book` or `-attachment` to exclude attachments. Repeatable.
+</ParamField>
+
+<ParamField query="tag" type="string">
+  Filter by tag using search syntax. Use `-tagName` to exclude, `||` for OR logic. Repeatable.
+</ParamField>
+
+<ParamField query="itemKey" type="string">
+  Comma-separated list of item keys to retrieve. Useful for batching multiple key lookups in a single request.
+</ParamField>
+
+<ParamField query="includeTrashed" type="integer">
+  Set to `1` to include trashed items in the results (only on non-trash endpoints).
+</ParamField>
+
+<ParamField query="format" type="string">
+  Output format. See [Output Formats](#output-formats) below.
+</ParamField>
+
+<ParamField query="include" type="string">
+  Comma-separated list of data representations to include in each item response. Values: `data` (default), `bib`, `citation`, plus any export format name (e.g. `bibtex`).
+</ParamField>
+
+<ParamField query="style" type="string">
+  CSL style to use when `format=bib` or `include=bib`. Accepts a style ID, a short name, or an absolute URL. Defaults to `chicago-shortened-notes-bibliography`.
+</ParamField>
+
+<ParamField query="locale" type="string">
+  Locale for CSL rendering when `format=bib`. Defaults to `en-US`.
+</ParamField>
+
+<ParamField query="linkwrap" type="integer">
+  Set to `1` to hyperlink URLs and DOIs in `bib` output.
+</ParamField>
+
+---
+
+## Output Formats
+
+The `format` parameter controls the response representation. Use it on any item endpoint.
+
+<Tabs>
+  <Tab title="JSON formats">
+    | `format` value | Content-Type | Description |
+    |---|---|---|
+    | `json` (default) | `application/json` | Zotero API JSON with full item data |
+    | `keys` | `text/plain` | Newline-separated list of item keys (list endpoints only) |
+    | `versions` | `application/json` | Object mapping item keys to version numbers (list endpoints only) |
+    | `bib` | `text/html` | Formatted bibliography HTML using a CSL style |
+  </Tab>
+  <Tab title="Export formats">
+    All export formats return `text/plain`.
+
+    | `format` value | Description |
+    |---|---|
+    | `bibtex` | BibTeX |
+    | `biblatex` | BibLaTeX |
+    | `csljson` | CSL-JSON |
+    | `ris` | RIS |
+    | `mods` | MODS XML |
+    | `tei` | TEI XML |
+    | `refer` | Refer/BibIX |
+    | `rdf_zotero` | Zotero RDF |
+    | `rdf_dc` | Dublin Core RDF |
+    | `rdf_bibliontology` | Bibliontology RDF |
+    | `coins` | COinS |
+    | `csv` | CSV |
+    | `bookmarks` | XHTML bookmarks |
+    | `wikipedia` | Wikipedia citation templates |
+  </Tab>
+</Tabs>
+
+### Export Example
+
+Export a collection as CSL-JSON:
+
+```bash
+curl -s -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/collections/COLL5678/items?format=csljson" \
+  > collection.json
+```
+
+Export specific items as BibTeX:
+
+```bash
+curl -s -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/items?itemKey=ABCD1234,EFGH5678&format=bibtex"
+```
+
+---
+
+## Pagination and Sync Headers
+
+<ResponseField name="Total-Results" type="integer">
+  Total number of objects in the result set before `start`/`limit` are applied.
+</ResponseField>
+
+<ResponseField name="Last-Modified-Version" type="integer">
+  Library version at response time (for list requests) or the individual object version (for single-object requests).
+</ResponseField>
+
+<ResponseField name="Link" type="string">
+  RFC 5988 pagination links. May contain `first`, `prev`, `next`, `last`, and `alternate` relations. The `alternate` link points to the equivalent resource on `zotero.org` when the user is logged in.
+</ResponseField>
+
+### Incremental Sync
+
+Use `since` to fetch only objects modified after a known library version:
+
+```bash
+# First request — fetch everything and save the version
+RESPONSE=$(curl -si -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/items")
+VERSION=$(echo "$RESPONSE" | grep -i "Last-Modified-Version:" | awk '{print $2}' | tr -d '\r')
+
+# Later — fetch only items changed since that version
+curl -s -H "Zotero-API-Version: 3" \
+  "http://localhost:23119/api/users/0/items?since=${VERSION}"
+```
+
+You can also use the `If-Modified-Since-Version` request header to receive a `304 Not Modified` when nothing has changed:
+
+```bash
+curl -si \
+  -H "Zotero-API-Version: 3" \
+  -H "If-Modified-Since-Version: 847" \
+  "http://localhost:23119/api/users/0/items"
+```

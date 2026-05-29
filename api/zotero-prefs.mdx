@@ -1,0 +1,255 @@
+---
+title: "Zotero.Prefs — Preferences Storage and Observer API"
+sidebarTitle: "Zotero.Prefs"
+description: "Read, write, and observe Zotero's persistent preferences stored under the extensions.zotero. branch of Mozilla's preferences service."
+---
+
+`Zotero.Prefs` is a thin, type-aware wrapper around Mozilla's `Services.prefs` preference service. It automatically scopes preference names to the `extensions.zotero.` branch so you never need to type the full path for Zotero-specific settings. The module supports booleans, integers, and strings natively, dispatches preference-change notifications through a branch observer, and provides a `global` flag to escape the Zotero branch when reading or writing browser-level preferences.
+
+<Note>
+  Preference keys are relative to `extensions.zotero.` by default. Pass `global = true` to access any preference in the full Firefox/Zotero preference tree (e.g., `browser.download.dir`).
+</Note>
+
+---
+
+## Preference branch
+
+All Zotero preferences live under:
+
+```
+extensions.zotero.
+```
+
+When you call `Zotero.Prefs.get("sync.server.username")`, the full key resolved internally is `extensions.zotero.sync.server.username`.
+
+---
+
+## `get()`
+
+Retrieves the current value of a preference. The return type mirrors the stored type: `boolean`, `number`, or `string`. Returns `undefined` if the preference does not exist.
+
+```
+Zotero.Prefs.get(pref, global?) → boolean | number | string | undefined
+```
+
+<ParamField path="pref" type="string" required>
+  The preference key, relative to `extensions.zotero.` unless `global` is `true`.
+</ParamField>
+
+<ParamField path="global" type="boolean">
+  If `true`, the `pref` string is used as-is without prepending the Zotero branch. Use this to read Mozilla platform or Firefox preferences. Defaults to `false`.
+</ParamField>
+
+<ResponseField name="boolean | number | string | undefined" type="value">
+  The stored preference value, or `undefined` if the key does not exist.
+</ResponseField>
+
+```javascript
+// Read Zotero-namespaced preferences
+const username = Zotero.Prefs.get("sync.server.username");
+// => "alice@example.com"
+
+const storageEnabled = Zotero.Prefs.get("sync.storage.enabled");
+// => true
+
+const apiURL = Zotero.Prefs.get("api.url");
+// => "https://api.zotero.org" or undefined (if not overridden)
+
+// Read a non-Zotero browser preference
+const spellCheck = Zotero.Prefs.get(
+  "extensions.spellcheck.inline.max-misspellings",
+  true
+);
+```
+
+---
+
+## `set()`
+
+Persists a preference value. The value type must match the type that was originally registered for the key in the default preferences; passing the wrong type throws an error from the underlying preferences service.
+
+```
+Zotero.Prefs.set(pref, value, global?) → void
+```
+
+<ParamField path="pref" type="string" required>
+  The preference key, relative to `extensions.zotero.` unless `global` is `true`.
+</ParamField>
+
+<ParamField path="value" type="boolean | number | string" required>
+  The value to store. Must match the declared type of the preference (`PREF_BOOL`, `PREF_INT`, or `PREF_STRING`).
+</ParamField>
+
+<ParamField path="global" type="boolean">
+  If `true`, the full preference path is used without the Zotero branch prefix. Defaults to `false`.
+</ParamField>
+
+```javascript
+// Enable local HTTP server
+Zotero.Prefs.set("httpServer.localAPI.enabled", true);
+
+// Override the sync API endpoint (useful in development)
+Zotero.Prefs.set("api.url", "https://api-staging.zotero.org");
+
+// Set Quick Copy format
+Zotero.Prefs.set(
+  "export.quickCopy.setting",
+  JSON.stringify({ mode: "bibliography", id: "https://www.zotero.org/styles/apa" })
+);
+```
+
+<Warning>
+  Do not call `Zotero.Prefs.set()` with a value of a different type than the preference's declared type. The Mozilla preferences service will throw — for example, passing a string to a boolean preference is a runtime error.
+</Warning>
+
+---
+
+## `clear()`
+
+Resets a preference to its default value by removing the user-set value. If the preference has no default, it becomes unset.
+
+```
+Zotero.Prefs.clear(pref, global?) → void
+```
+
+<ParamField path="pref" type="string" required>
+  The preference key to reset.
+</ParamField>
+
+<ParamField path="global" type="boolean">
+  If `true`, interprets `pref` as a full preference path. Defaults to `false`.
+</ParamField>
+
+```javascript
+// Remove a user override so the default kicks back in
+Zotero.Prefs.clear("api.url");
+
+// Clear a global Firefox pref
+Zotero.Prefs.clear("layers.acceleration.disabled", true);
+```
+
+---
+
+## `register()`
+
+Registers the internal `Zotero.Prefs` object as a branch observer on `extensions.zotero.`. Changes to any preference under that branch fire the `observe()` handler, which in turn can trigger side effects in Zotero (for example, reloading translators when a relevant pref changes).
+
+```
+Zotero.Prefs.register() → void
+```
+
+This method is called automatically during Zotero startup (`Zotero.Prefs.init()`). You do not need to call it manually unless you are building an environment that initializes preferences independently.
+
+---
+
+## `unregister()`
+
+Detaches the branch observer registered by `register()`. Called automatically on Zotero shutdown.
+
+```
+Zotero.Prefs.unregister() → void
+```
+
+---
+
+## `observe()`
+
+The preference change callback invoked by the Mozilla preferences service whenever a value under `extensions.zotero.` is modified. You do not call this directly; it is part of the `nsIObserver` contract required by `Services.prefs.addObserver()`.
+
+```
+Zotero.Prefs.observe(subject, topic, data) → void
+```
+
+<ParamField path="subject" type="nsIPrefBranch">
+  The preference branch that fired the notification.
+</ParamField>
+
+<ParamField path="topic" type="string">
+  Always `"nsPref:changed"` for preference change notifications.
+</ParamField>
+
+<ParamField path="data" type="string">
+  The relative preference key that changed (without the branch prefix).
+</ParamField>
+
+---
+
+## Common preference keys
+
+| Key | Type | Description |
+|---|---|---|
+| `sync.server.username` | `string` | Zotero account username for syncing |
+| `sync.storage.enabled` | `boolean` | Whether file storage sync is active |
+| `sync.storage.protocol` | `string` | Storage protocol (`"zotero"` or `"webdav"`) |
+| `httpServer.enabled` | `boolean` | Master toggle for the local HTTP server |
+| `httpServer.localAPI.enabled` | `boolean` | Enable the local REST API endpoint |
+| `export.quickCopy.setting` | `string` | JSON-encoded Quick Copy format descriptor |
+| `export.noteQuickCopy.setting` | `string` | JSON-encoded Quick Copy format for notes |
+| `lastViewedFolder` | `string` | ID of the last-selected collection |
+| `api.url` | `string` | Override URL for the Zotero sync API |
+| `useDataDir` | `boolean` | Whether a custom data directory is in use |
+| `attachmentRenameTemplate` | `string` | Template string for automatic file renaming |
+| `autoRenameFiles` | `boolean` | Automatically rename attachment files |
+| `prefVersion` | `number` | Internal migration version counter |
+
+---
+
+## Complete example — reading and reacting to preferences
+
+```javascript
+// Check feature flags and configure behaviour
+function configurePlugin() {
+  const apiBase = Zotero.Prefs.get("api.url") || "https://api.zotero.org";
+  const username = Zotero.Prefs.get("sync.server.username");
+
+  if (!username) {
+    Zotero.debug("[MyPlugin] Sync not configured — skipping remote features");
+    return;
+  }
+
+  Zotero.debug(`[MyPlugin] Connecting to ${apiBase} as ${username}`);
+
+  // Enable a local integration endpoint if not already on
+  if (!Zotero.Prefs.get("httpServer.localAPI.enabled")) {
+    Zotero.Prefs.set("httpServer.localAPI.enabled", true);
+    Zotero.debug("[MyPlugin] Enabled local HTTP API");
+  }
+}
+
+// Write a Quick Copy setting programmatically
+function setQuickCopyAPA() {
+  const setting = JSON.stringify({
+    mode: "bibliography",
+    id: "https://www.zotero.org/styles/apa",
+    locale: ""
+  });
+  Zotero.Prefs.set("export.quickCopy.setting", setting);
+}
+
+// Read a global Firefox preference
+function isHardwareAccelerationEnabled() {
+  // `true` to escape the extensions.zotero. branch
+  const disabled = Zotero.Prefs.get("layers.acceleration.disabled", true);
+  return !disabled;
+}
+```
+
+<Tip>
+  When writing a plugin that changes user-facing preferences, always restore the original value on shutdown. Read the current value in your startup hook, store it, and write it back in your shutdown hook.
+</Tip>
+
+---
+
+## Preference types and type coercion
+
+Mozilla's preferences service is strictly typed. The type is determined the first time a default value is registered. Attempting to call `setBoolPref()` on a `PREF_STRING` key (or any cross-type operation) throws a `NS_ERROR_UNEXPECTED` exception.
+
+| Stored type | JavaScript type returned by `get()` |
+|---|---|
+| `PREF_BOOL` | `boolean` |
+| `PREF_INT` | `number` (integer) |
+| `PREF_STRING` | `string` |
+
+<Warning>
+  There is no automatic coercion. `Zotero.Prefs.set("someIntPref", "42")` will throw even though `"42"` looks like a number. Always pass the correct JavaScript type.
+</Warning>

@@ -1,0 +1,251 @@
+---
+title: "MenuManager — Zotero Plugin Menus and Context Menus"
+sidebarTitle: "Menu Manager"
+description: "Insert custom menu items, separators, and submenus into Zotero's menubar, context menus, and toolbar dropdowns from any plugin with a declarative API."
+---
+
+`Zotero.MenuManager` provides a declarative API for injecting custom menu items into Zotero's menus — the main-window menubar, library context menus, tab context menus, the reader menubar, item-pane context menus, note-pane buttons, and the sidenav locate button. Items are defined as plain JavaScript objects, automatically rendered to XUL elements, and removed from all open windows when the owning plugin shuts down.
+
+Use `Zotero.MenuManager.registerMenu` when you want to add a menu item, a separator, or a nested submenu to any of the supported locations. For context menus that support automatic grouping (`main/library/item` and `main/library/collection`), items from multiple plugins are separated from built-in items and grouped under a **More** submenu when the screen is too small to show them all.
+
+---
+
+## registerMenu(options)
+
+Registers one or more menu items for a specific target location.
+
+<ParamField path="options" type="MenuOptions" required>
+  Top-level registration options.
+
+  <Expandable title="MenuOptions properties">
+    <ParamField path="menuID" type="string" required>
+      Unique identifier for this menu registration. Namespaced with `pluginID` internally. Used for tracking and removal.
+    </ParamField>
+    <ParamField path="pluginID" type="string" required>
+      Your add-on's ID (e.g. `"my-plugin@example.com"`). The menu is automatically removed from all windows when the plugin is disabled or removed.
+    </ParamField>
+    <ParamField path="target" type="string" required>
+      The location in Zotero's UI where the items should appear. Must be one of the [valid target strings](#valid-targets).
+    </ParamField>
+    <ParamField path="menus" type="MenuData[]" required>
+      Array of menu item descriptors to insert. Must not be empty. For `main/library/item` and `main/library/collection` targets, top-level separators are not allowed (separators are inserted automatically between plugin groups).
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ResponseField name="returns" type="string | false">
+  The registered (namespaced) menu ID on success, or `false` if validation fails.
+</ResponseField>
+
+---
+
+## unregisterMenu(menuID)
+
+Removes a previously registered menu from all open windows.
+
+<ParamField path="menuID" type="string" required>
+  The value returned by `registerMenu()`.
+</ParamField>
+
+<ResponseField name="returns" type="boolean">
+  `true` if the menu was found and removed from the internal registry; `false` otherwise. DOM elements are removed from all open windows as well.
+</ResponseField>
+
+---
+
+## MenuData types
+
+Every item in the `menus` array (and in submenu `menus` arrays) is a `MenuData` object. The `menuType` field determines which other properties are relevant.
+
+### menuitem
+
+A clickable menu item with an optional icon and label.
+
+<ParamField path="menuType" type='"menuitem"' required>
+  Identifies this as a clickable item.
+</ParamField>
+<ParamField path="l10nID" type="string">
+  Fluent (`data-l10n-id`) string ID for the label. Mutually usable with a static label.
+</ParamField>
+<ParamField path="l10nArgs" type="string">
+  JSON string of Fluent arguments to pass alongside `l10nID`.
+</ParamField>
+<ParamField path="icon" type="string">
+  URI of a light-mode icon. Recommended: 16 × 16 SVG with `fill="context-fill"` for automatic dark-mode and hover tinting.
+</ParamField>
+<ParamField path="darkIcon" type="string">
+  URI of the dark-mode icon. Falls back to `icon` when omitted.
+</ParamField>
+<ParamField path="enableForTabTypes" type="string[]">
+  Tab types for which the item is visible. Supported values include `"library"`, `"reader"`, `"reader/pdf"`, `"reader/epub"`, `"reader/snapshot"`, and custom types. When omitted the item is always visible. Only effective for `main/menubar/*` and `reader/menubar/*` targets.
+</ParamField>
+<ParamField path="onShowing" type="function(event, context): void">
+  Called when the containing popup is about to open. Use `context.setEnabled`, `context.setVisible`, or `context.setL10nArgs` to update the item's state.
+</ParamField>
+<ParamField path="onShown" type="function(event, context): void">
+  Called after the containing popup has opened.
+</ParamField>
+<ParamField path="onHiding" type="function(event, context): void">
+  Called when the containing popup is about to close.
+</ParamField>
+<ParamField path="onHidden" type="function(event, context): void">
+  Called after the containing popup has closed.
+</ParamField>
+<ParamField path="onCommand" type="function(event, context): void">
+  Called when the user clicks the item.
+</ParamField>
+
+### separator
+
+A horizontal dividing line.
+
+<ParamField path="menuType" type='"separator"' required>
+  Identifies this as a separator. No other properties are used.
+</ParamField>
+
+<Warning>
+  Top-level separators are not allowed for `main/library/item` and `main/library/collection` targets. Separators are inserted automatically between the plugin group and the built-in items.
+</Warning>
+
+### submenu
+
+A nested menu that opens a child popup.
+
+<ParamField path="menuType" type='"submenu"' required>
+  Identifies this as a submenu.
+</ParamField>
+<ParamField path="l10nID" type="string">
+  Fluent ID for the submenu label.
+</ParamField>
+<ParamField path="icon" type="string">
+  Optional submenu icon.
+</ParamField>
+<ParamField path="darkIcon" type="string">
+  Dark-mode submenu icon.
+</ParamField>
+<ParamField path="menus" type="MenuData[]" required>
+  Child items. Must not be empty. Separators and further submenus are allowed at this level.
+</ParamField>
+
+---
+
+## Hook context object
+
+Every lifecycle hook (`onShowing`, `onShown`, `onHiding`, `onHidden`, `onCommand`) receives two arguments: the DOM `Event` and a `context` object with the following helpers:
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `menuElem` | `XULElement` | The menu item's DOM element (weak reference — may be `undefined` after removal). |
+| `setL10nArgs(args)` | `function(string): void` | Update the item's Fluent args at runtime. |
+| `setEnabled(enabled)` | `function(boolean): void` | Enable or disable the item. |
+| `setVisible(visible)` | `function(boolean): void` | Show or hide the item. |
+| `setIcon(icon, darkIcon?)` | `function(string, string?): void` | Swap the item's icon at runtime. |
+
+---
+
+## Valid targets
+
+| Target string | Location |
+|--------------|----------|
+| `main/menubar/file` | Main window → File menu |
+| `main/menubar/edit` | Main window → Edit menu |
+| `main/menubar/view` | Main window → View menu |
+| `main/menubar/go` | Main window → Go menu |
+| `main/menubar/tools` | Main window → Tools menu |
+| `main/menubar/help` | Main window → Help menu |
+| `main/library/item` | Main window → Item context menu _(grouped)_ |
+| `main/library/collection` | Main window → Collection context menu _(grouped)_ |
+| `main/library/addAttachment` | Main window → Add Attachment toolbar/submenu |
+| `main/library/addNote` | Main window → New Note toolbar/submenu |
+| `main/tab` | Main window → Tab context menu |
+| `reader/menubar/file` | Reader window → File menu |
+| `reader/menubar/edit` | Reader window → Edit menu |
+| `reader/menubar/view` | Reader window → View menu |
+| `reader/menubar/go` | Reader window → Go menu |
+| `reader/menubar/window` | Reader window → Window menu |
+| `itemPane/info/row` | Item pane → Info section row context menu |
+| `notesPane/addItemNote` | Notes pane → Add Item Note button |
+| `notesPane/addStandaloneNote` | Notes pane → Add Standalone Note button |
+| `sidenav/locate` | Sidenav → Locate button |
+
+Targets marked **grouped** automatically insert a separator between the plugin's items and the built-in items, and collapse overflow items into a **More** submenu when the screen is too small.
+
+---
+
+## Complete example
+
+```javascript
+// Add items to the library item context menu and the Tools menubar menu
+const itemContextMenuID = Zotero.MenuManager.registerMenu({
+  menuID: "my-plugin-item-context",
+  pluginID: "my-plugin@example.com",
+  target: "main/library/item",
+  menus: [
+    {
+      menuType: "menuitem",
+      l10nID: "my-plugin-send-to-reading-list",
+      icon: "chrome://my-plugin/content/send.svg",
+      onShowing: (event, { setEnabled }) => {
+        // Disable if no item is selected
+        const item = ZoteroPane.getSelectedItems()[0];
+        setEnabled(!!item && item.isRegularItem());
+      },
+      onCommand: (event, context) => {
+        const items = ZoteroPane.getSelectedItems();
+        sendToReadingList(items); // your own helper
+      },
+    },
+    {
+      menuType: "submenu",
+      l10nID: "my-plugin-export-submenu",
+      icon: "chrome://my-plugin/content/export.svg",
+      menus: [
+        {
+          menuType: "menuitem",
+          l10nID: "my-plugin-export-csv",
+          onCommand: () => exportSelected("csv"),
+        },
+        {
+          menuType: "menuitem",
+          l10nID: "my-plugin-export-json",
+          onCommand: () => exportSelected("json"),
+        },
+        {
+          menuType: "separator",
+        },
+        {
+          menuType: "menuitem",
+          l10nID: "my-plugin-export-bibtex",
+          onCommand: () => exportSelected("bibtex"),
+        },
+      ],
+    },
+  ],
+});
+
+// Add a tab-type-aware item to the Tools menubar menu
+const toolsMenuID = Zotero.MenuManager.registerMenu({
+  menuID: "my-plugin-tools",
+  pluginID: "my-plugin@example.com",
+  target: "main/menubar/tools",
+  menus: [
+    {
+      menuType: "menuitem",
+      l10nID: "my-plugin-open-dashboard",
+      icon: "chrome://my-plugin/content/dashboard.svg",
+      // Only show when a PDF is open in the active tab
+      enableForTabTypes: ["reader/pdf"],
+      onCommand: () => openDashboard(),
+    },
+    {
+      menuType: "menuitem",
+      l10nID: "my-plugin-preferences",
+      onCommand: () => openPreferences(),
+    },
+  ],
+});
+
+// Unregister both menus explicitly (e.g. during a plugin reset)
+if (itemContextMenuID) Zotero.MenuManager.unregisterMenu(itemContextMenuID);
+if (toolsMenuID) Zotero.MenuManager.unregisterMenu(toolsMenuID);
+```
